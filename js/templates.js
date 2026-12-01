@@ -1,428 +1,291 @@
-// ===== Template Renderers =====
-const Templates = {
-  escapeHtml(text) {
-    const div = document.createElement('div');
-    div.textContent = text || '';
-    return div.innerHTML;
-  },
+// ===== Resume templates + page layout engine =====
+// Pages are real, fixed-size sheets (A4 / Letter). The model is turned into "blocks"; a measuring pass in a hidden
+// stage reads each block's height and pack() distributes them over pages, so the preview and the printed PDF
+// always break at the same place.
+(function (root) {
+  'use strict';
+  const U = root.Util || require('./util.js');
+  const RD = root.ResumeData || require('./data.js');
+  const esc = U.esc;
 
-  renderContact(data, template) {
-    const p = data.personal;
-    const items = [];
-    if (p.email) items.push(`<span><i class="fas fa-envelope"></i> ${this.escapeHtml(p.email)}</span>`);
-    if (p.phone) items.push(`<span><i class="fas fa-phone"></i> ${this.escapeHtml(p.phone)}</span>`);
-    if (p.location) items.push(`<span><i class="fas fa-map-marker-alt"></i> ${this.escapeHtml(p.location)}</span>`);
-    if (p.linkedin) items.push(`<span><i class="fab fa-linkedin"></i> ${this.escapeHtml(p.linkedin.replace('https://', ''))}</span>`);
-    if (p.portfolio) items.push(`<span><i class="fas fa-globe"></i> ${this.escapeHtml(p.portfolio.replace('https://', ''))}</span>`);
-    return items.join('');
-  },
+  // ---------------------------------------------------------------- icons (vector, so no glyphs end up in PDF text)
+  const SVG = (inner) => '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' + inner + '</svg>';
+  const IC = {
+    email: SVG('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>'),
+    phone: SVG('<path d="M5 4h4l2 5-2.5 1.5a11 11 0 005 5L15 13l5 2v4a2 2 0 01-2 2A16 16 0 013 6a2 2 0 012-2z"/>'),
+    location: SVG('<path d="M12 21s-7-6.2-7-11a7 7 0 1114 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>'),
+    linkedin: SVG('<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 11v5M8 8v.01M12 16v-5m0 2.2c0-1.4 1-2.2 2.2-2.2s2.3.9 2.3 2.5V16"/>'),
+    web: SVG('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/>')
+  };
 
-  skillLevelText(level) {
-    const num = parseInt(level) || 50;
-    if (num >= 90) return 'Expert';
-    if (num >= 70) return 'Advanced';
-    if (num >= 50) return 'Intermediate';
-    if (num >= 30) return 'Beginner';
-    return 'Novice';
-  },
-
-  // Shared renderers for new sections
-  renderLanguages(data) {
-    if (!data.languages || !data.languages.length) return '';
-    const items = data.languages.filter(l => l.name).map(l =>
-      `<span class="lang-item"><strong>${this.escapeHtml(l.name)}</strong>${l.proficiency ? ` <span class="lang-prof">(${this.escapeHtml(l.proficiency)})</span>` : ''}</span>`
-    ).join('');
-    return `<div class="resume-section"><div class="section-title">Languages</div><div class="langs-grid">${items}</div></div>`;
-  },
-
-  renderAwards(data) {
-    if (!data.awards || !data.awards.length) return '';
-    let html = `<div class="resume-section"><div class="section-title">Awards & Honors</div>`;
-    data.awards.forEach(a => {
-      html += `<div class="entry">
-        <div class="entry-top">
-          <span class="entry-name">${this.escapeHtml(a.title)}</span>
-          ${a.date ? `<span class="entry-date">${this.escapeHtml(a.date)}</span>` : ''}
-        </div>
-        ${a.issuer ? `<div class="entry-sub">${this.escapeHtml(a.issuer)}</div>` : ''}
-        ${a.description ? `<div class="entry-desc">${this.escapeHtml(a.description)}</div>` : ''}
-      </div>`;
-    });
-    html += `</div>`;
-    return html;
-  },
-
-  renderVolunteer(data) {
-    if (!data.volunteer || !data.volunteer.length) return '';
-    let html = `<div class="resume-section"><div class="section-title">Volunteer Experience</div>`;
-    data.volunteer.forEach(v => {
-      html += `<div class="entry">
-        <div class="entry-top">
-          <span class="entry-name">${this.escapeHtml(v.organization)}</span>
-          <span class="entry-date">${this.escapeHtml(v.startDate)} - ${this.escapeHtml(v.endDate) || 'Present'}</span>
-        </div>
-        ${v.role ? `<div class="entry-sub">${this.escapeHtml(v.role)}</div>` : ''}
-        ${v.description ? `<div class="entry-desc">${this.escapeHtml(v.description).replace(/\n/g, '<br>')}</div>` : ''}
-      </div>`;
-    });
-    html += `</div>`;
-    return html;
-  },
-
-  renderPublications(data) {
-    if (!data.publications || !data.publications.length) return '';
-    let html = `<div class="resume-section"><div class="section-title">Publications</div>`;
-    data.publications.forEach(p => {
-      html += `<div class="entry">
-        <div class="entry-top">
-          <span class="entry-name">${p.link ? `<a href="${this.escapeHtml(p.link)}" target="_blank" rel="noopener">${this.escapeHtml(p.title)}</a>` : this.escapeHtml(p.title)}</span>
-          ${p.date ? `<span class="entry-date">${this.escapeHtml(p.date)}</span>` : ''}
-        </div>
-        ${p.publisher ? `<div class="entry-sub">${this.escapeHtml(p.publisher)}</div>` : ''}
-        ${p.description ? `<div class="entry-desc">${this.escapeHtml(p.description)}</div>` : ''}
-      </div>`;
-    });
-    html += `</div>`;
-    return html;
-  },
-
-  renderCustom(data) {
-    if (!data.custom || !data.custom.length) return '';
-    let html = '';
-    data.custom.forEach(sec => {
-      if (!sec.title && !(sec.items && sec.items.length)) return;
-      html += `<div class="resume-section"><div class="section-title">${this.escapeHtml(sec.title || 'Additional')}</div>`;
-      (sec.items || []).forEach(item => {
-        html += `<div class="entry">
-          ${item.heading ? `<div class="entry-name">${this.escapeHtml(item.heading)}</div>` : ''}
-          ${item.description ? `<div class="entry-desc">${this.escapeHtml(item.description).replace(/\n/g, '<br>')}</div>` : ''}
-        </div>`;
-      });
-      html += `</div>`;
-    });
-    return html;
-  },
-
-  // Modern Minimal Template
-  modern(data) {
-    const p = data.personal;
-    let html = `<div class="template-modern">`;
-
-    // Header
-    html += `<div class="resume-header">`;
-    html += `<div class="resume-name">${this.escapeHtml(p.fullName) || 'Your Name'}</div>`;
-    if (p.jobTitle) html += `<div class="resume-title">${this.escapeHtml(p.jobTitle)}</div>`;
-    html += `<div class="resume-contact">${this.renderContact(data)}</div>`;
-    html += `</div>`;
-
-    // Summary
-    if (p.summary) {
-      html += `<div class="resume-summary">${this.escapeHtml(p.summary)}</div>`;
-    }
-
-    // Experience
-    if (data.experience.length > 0) {
-      html += `<div class="resume-section"><div class="section-title">Work Experience</div>`;
-      data.experience.forEach(exp => {
-        html += `<div class="entry">
-          <div class="entry-top">
-            <span class="entry-name">${this.escapeHtml(exp.company)}</span>
-            <span class="entry-date">${this.escapeHtml(exp.startDate)} - ${this.escapeHtml(exp.endDate) || 'Present'}</span>
-          </div>
-          <div class="entry-sub">${this.escapeHtml(exp.position)}</div>
-          <div class="entry-desc">${this.escapeHtml(exp.description).replace(/\n/g, '<br>')}</div>
-        </div>`;
-      });
-      html += `</div>`;
-    }
-
-    // Education
-    if (data.education.length > 0) {
-      html += `<div class="resume-section"><div class="section-title">Education</div>`;
-      data.education.forEach(edu => {
-        html += `<div class="entry">
-          <div class="entry-top">
-            <span class="entry-name">${this.escapeHtml(edu.institution)}</span>
-            <span class="entry-date">${this.escapeHtml(edu.startDate)} - ${this.escapeHtml(edu.endDate) || 'Present'}</span>
-          </div>
-          <div class="entry-sub">${this.escapeHtml(edu.degree)}${edu.field ? ' in ' + this.escapeHtml(edu.field) : ''}</div>
-          ${edu.gpa ? `<div class="entry-desc">GPA: ${this.escapeHtml(edu.gpa)}</div>` : ''}
-        </div>`;
-      });
-      html += `</div>`;
-    }
-
-    // Skills
-    if (data.skills.length > 0) {
-      html += `<div class="resume-section"><div class="section-title">Skills</div>`;
-      html += `<div class="skills-grid">`;
-      data.skills.forEach(skill => {
-        html += `<span class="skill-tag">${this.escapeHtml(skill.name)}</span>`;
-      });
-      html += `</div></div>`;
-    }
-
-    // Projects
-    if (data.projects.length > 0) {
-      html += `<div class="resume-section"><div class="section-title">Projects</div>`;
-      data.projects.forEach(proj => {
-        html += `<div class="entry">
-          <div class="entry-top">
-            <span class="entry-name">${this.escapeHtml(proj.name)}</span>
-          </div>
-          ${proj.tech ? `<div class="entry-sub">${this.escapeHtml(proj.tech)}</div>` : ''}
-          <div class="entry-desc">${this.escapeHtml(proj.description).replace(/\n/g, '<br>')}</div>
-        </div>`;
-      });
-      html += `</div>`;
-    }
-
-    // Certifications
-    if (data.certifications.length > 0) {
-      html += `<div class="resume-section"><div class="section-title">Certifications</div>`;
-      data.certifications.forEach(cert => {
-        html += `<div class="entry">
-          <div class="entry-top">
-            <span class="entry-name">${this.escapeHtml(cert.name)}</span>
-            <span class="entry-date">${this.escapeHtml(cert.date)}</span>
-          </div>
-          <div class="entry-sub">${this.escapeHtml(cert.issuer)}</div>
-        </div>`;
-      });
-      html += `</div>`;
-    }
-
-    html += this.renderLanguages(data);
-    html += this.renderAwards(data);
-    html += this.renderVolunteer(data);
-    html += this.renderPublications(data);
-    html += this.renderCustom(data);
-
-    html += `</div>`;
-    return html;
-  },
-
-  // Creative Template
-  creative(data) {
-    const p = data.personal;
-    let html = `<div class="template-creative">`;
-
-    // Sidebar
-    html += `<div class="sidebar">`;
-    html += `<div class="resume-name">${this.escapeHtml(p.fullName) || 'Your Name'}</div>`;
-    if (p.jobTitle) html += `<div class="resume-title">${this.escapeHtml(p.jobTitle)}</div>`;
-
-    html += `<div class="section-title">Contact</div>`;
-    if (p.email) html += `<div class="contact-item"><i class="fas fa-envelope"></i> ${this.escapeHtml(p.email)}</div>`;
-    if (p.phone) html += `<div class="contact-item"><i class="fas fa-phone"></i> ${this.escapeHtml(p.phone)}</div>`;
-    if (p.location) html += `<div class="contact-item"><i class="fas fa-map-marker-alt"></i> ${this.escapeHtml(p.location)}</div>`;
-    if (p.linkedin) html += `<div class="contact-item"><i class="fab fa-linkedin"></i> ${this.escapeHtml(p.linkedin.replace('https://', ''))}</div>`;
-    if (p.portfolio) html += `<div class="contact-item"><i class="fas fa-globe"></i> ${this.escapeHtml(p.portfolio.replace('https://', ''))}</div>`;
-
-    // Skills in sidebar
-    if (data.skills.length > 0) {
-      html += `<div class="section-title">Skills</div>`;
-      data.skills.forEach(skill => {
-        const level = parseInt(skill.level) || 50;
-        const dots = Math.round(level / 20);
-        html += `<div class="skill-item">
-          <div class="skill-name">${this.escapeHtml(skill.name)}</div>
-          <div class="skill-dots">
-            ${[1,2,3,4,5].map(i => `<div class="skill-dot${i <= dots ? ' filled' : ''}"></div>`).join('')}
-          </div>
-        </div>`;
-      });
-    }
-
-    // Certifications in sidebar
-    if (data.certifications.length > 0) {
-      html += `<div class="section-title">Certifications</div>`;
-      data.certifications.forEach(cert => {
-        html += `<div class="contact-item" style="flex-direction:column;align-items:flex-start;gap:2px;">
-          <strong style="font-size:10px;">${this.escapeHtml(cert.name)}</strong>
-          <span style="opacity:0.7;font-size:9px;">${this.escapeHtml(cert.issuer)} ${cert.date ? '• ' + this.escapeHtml(cert.date) : ''}</span>
-        </div>`;
-      });
-    }
-
-    // Languages in sidebar
-    if (data.languages && data.languages.length > 0) {
-      html += `<div class="section-title">Languages</div>`;
-      data.languages.filter(l => l.name).forEach(l => {
-        html += `<div class="contact-item" style="flex-direction:column;align-items:flex-start;gap:2px;">
-          <strong style="font-size:10px;">${this.escapeHtml(l.name)}</strong>
-          ${l.proficiency ? `<span style="opacity:0.7;font-size:9px;">${this.escapeHtml(l.proficiency)}</span>` : ''}
-        </div>`;
-      });
-    }
-
-    html += `</div>`;
-
-    if (p.summary) {
-      html += `<div class="resume-summary">${this.escapeHtml(p.summary)}</div>`;
-    }
-
-    // Experience
-    if (data.experience.length > 0) {
-      html += `<div class="resume-section"><div class="section-title">Experience</div>`;
-      data.experience.forEach(exp => {
-        html += `<div class="entry">
-          <div class="entry-top">
-            <span class="entry-name">${this.escapeHtml(exp.company)}</span>
-            <span class="entry-date">${this.escapeHtml(exp.startDate)} - ${this.escapeHtml(exp.endDate) || 'Present'}</span>
-          </div>
-          <div class="entry-sub">${this.escapeHtml(exp.position)}</div>
-          <div class="entry-desc">${this.escapeHtml(exp.description).replace(/\n/g, '<br>')}</div>
-        </div>`;
-      });
-      html += `</div>`;
-    }
-
-    // Education
-    if (data.education.length > 0) {
-      html += `<div class="resume-section"><div class="section-title">Education</div>`;
-      data.education.forEach(edu => {
-        html += `<div class="entry">
-          <div class="entry-top">
-            <span class="entry-name">${this.escapeHtml(edu.institution)}</span>
-            <span class="entry-date">${this.escapeHtml(edu.startDate)} - ${this.escapeHtml(edu.endDate) || 'Present'}</span>
-          </div>
-          <div class="entry-sub">${this.escapeHtml(edu.degree)}${edu.field ? ' in ' + this.escapeHtml(edu.field) : ''}</div>
-        </div>`;
-      });
-      html += `</div>`;
-    }
-
-    // Projects
-    if (data.projects.length > 0) {
-      html += `<div class="resume-section"><div class="section-title">Projects</div>`;
-      data.projects.forEach(proj => {
-        html += `<div class="entry">
-          <div class="entry-name">${this.escapeHtml(proj.name)}</div>
-          ${proj.tech ? `<div class="entry-sub">${this.escapeHtml(proj.tech)}</div>` : ''}
-          <div class="entry-desc">${this.escapeHtml(proj.description).replace(/\n/g, '<br>')}</div>
-        </div>`;
-      });
-      html += `</div>`;
-    }
-
-    html += this.renderAwards(data);
-    html += this.renderVolunteer(data);
-    html += this.renderPublications(data);
-    html += this.renderCustom(data);
-
-    html += `</div></div>`;
-    return html;
-  },
-
-  // Corporate Template
-  corporate(data) {
-    const p = data.personal;
-    let html = `<div class="template-corporate">`;
-
-    // Header
-    html += `<div class="resume-header">`;
-    html += `<div class="resume-name">${this.escapeHtml(p.fullName) || 'Your Name'}</div>`;
-    if (p.jobTitle) html += `<div class="resume-title">${this.escapeHtml(p.jobTitle)}</div>`;
-    html += `<div class="resume-contact">${this.renderContact(data)}</div>`;
-    html += `</div>`;
-
-    // Body wrapper
-    html += `<div class="resume-body">`;
-
-    // Summary
-    if (p.summary) {
-      html += `<div class="resume-summary">${this.escapeHtml(p.summary)}</div>`;
-    }
-
-    // Experience
-    if (data.experience.length > 0) {
-      html += `<div class="resume-section"><div class="section-title">Professional Experience</div>`;
-      data.experience.forEach(exp => {
-        html += `<div class="entry">
-          <div class="entry-top">
-            <span class="entry-name">${this.escapeHtml(exp.position)} — ${this.escapeHtml(exp.company)}</span>
-            <span class="entry-date">${this.escapeHtml(exp.startDate)} - ${this.escapeHtml(exp.endDate) || 'Present'}</span>
-          </div>
-          <div class="entry-desc">${this.escapeHtml(exp.description).replace(/\n/g, '<br>')}</div>
-        </div>`;
-      });
-      html += `</div>`;
-    }
-
-    // Education
-    if (data.education.length > 0) {
-      html += `<div class="resume-section"><div class="section-title">Education</div>`;
-      data.education.forEach(edu => {
-        html += `<div class="entry">
-          <div class="entry-top">
-            <span class="entry-name">${this.escapeHtml(edu.degree)}${edu.field ? ' in ' + this.escapeHtml(edu.field) : ''}</span>
-            <span class="entry-date">${this.escapeHtml(edu.startDate)} - ${this.escapeHtml(edu.endDate) || 'Present'}</span>
-          </div>
-          <div class="entry-sub">${this.escapeHtml(edu.institution)}</div>
-          ${edu.gpa ? `<div class="entry-desc">GPA: ${this.escapeHtml(edu.gpa)}</div>` : ''}
-        </div>`;
-      });
-      html += `</div>`;
-    }
-
-    // Skills
-    if (data.skills.length > 0) {
-      html += `<div class="resume-section"><div class="section-title">Skills</div>`;
-      html += `<div class="skills-grid">`;
-      data.skills.forEach(skill => {
-        html += `<div class="skill-item">
-          <span class="skill-name">${this.escapeHtml(skill.name)}</span>
-          <span class="skill-level">${this.skillLevelText(skill.level)}</span>
-        </div>`;
-      });
-      html += `</div></div>`;
-    }
-
-    // Projects
-    if (data.projects.length > 0) {
-      html += `<div class="resume-section"><div class="section-title">Projects</div>`;
-      data.projects.forEach(proj => {
-        html += `<div class="entry">
-          <div class="entry-name">${this.escapeHtml(proj.name)}</div>
-          ${proj.tech ? `<div class="entry-sub">${this.escapeHtml(proj.tech)}</div>` : ''}
-          <div class="entry-desc">${this.escapeHtml(proj.description).replace(/\n/g, '<br>')}</div>
-        </div>`;
-      });
-      html += `</div>`;
-    }
-
-    // Certifications
-    if (data.certifications.length > 0) {
-      html += `<div class="resume-section"><div class="section-title">Certifications</div>`;
-      data.certifications.forEach(cert => {
-        html += `<div class="entry">
-          <div class="entry-top">
-            <span class="entry-name">${this.escapeHtml(cert.name)}</span>
-            <span class="entry-date">${this.escapeHtml(cert.date)}</span>
-          </div>
-          <div class="entry-sub">${this.escapeHtml(cert.issuer)}</div>
-        </div>`;
-      });
-      html += `</div>`;
-    }
-
-    html += this.renderLanguages(data);
-    html += this.renderAwards(data);
-    html += this.renderVolunteer(data);
-    html += this.renderPublications(data);
-    html += this.renderCustom(data);
-
-    html += `</div>`; // close resume-body
-    html += `</div>`;
-    return html;
-  },
-
-  render(data) {
-    const template = data.template || 'modern';
-    if (this[template]) {
-      return this[template](data);
-    }
-    return this.modern(data);
+  // ---------------------------------------------------------------- HTML helpers
+  function linkAttrs(href) {
+    return /^https?:/i.test(href) ? ' target="_blank" rel="noopener noreferrer"' : '';
   }
-};
+  function anchor(text, href) {
+    return href ? '<a href="' + esc(href) + '"' + linkAttrs(href) + '>' + esc(text) + '</a>' : esc(text);
+  }
+  function contactItems(model, icons) {
+    return model.personal.contacts.map((c) =>
+      '<span class="ci">' + (icons ? IC[c.type] || '' : '') + anchor(c.text, c.href) + '</span>').join('');
+  }
+  function headerHtml(model, icons) {
+    const p = model.personal;
+    return '<div class="h-main"><div class="name' + (p.name ? '' : ' ph') + '">' + esc(p.name || 'Your Name') + '</div>' +
+      (p.title ? '<div class="role">' + esc(p.title) + '</div>' : '') + '</div>' +
+      '<div class="contact">' + contactItems(model, icons) + '</div>';
+  }
+
+  function skillsHtml(items, style) {
+    if (style === 'grid') {
+      return '<div class="sk-grid">' + items.map((s) => '<div class="sk"><span class="sk-n">' + esc(s.name) +
+        '</span><span class="sk-l">' + esc(s.levelText) + '</span></div>').join('') + '</div>';
+    }
+    if (style === 'inline') return '<div class="sk-inline">' + esc(items.map((s) => s.name).join(', ')) + '</div>';
+    return '<div class="tags">' + items.map((s) => '<span class="tag">' + esc(s.name) + '</span>').join('') + '</div>';
+  }
+  function langsHtml(items) {
+    return '<div class="langs">' + items.map((l) => '<span class="lang"><b>' + esc(l.name) + '</b>' +
+      (l.proficiency ? ' <i>(' + esc(l.proficiency) + ')</i>' : '') + '</span>').join('') + '</div>';
+  }
+
+  function entryBlocks(sec, it, o, last) {
+    const swap = o.roleFirst && (sec.key === 'experience' || sec.key === 'education' || sec.key === 'volunteer');
+    const first = swap ? it.secondary : it.primary;
+    const second = swap ? it.primary : it.secondary;
+    const name = first || second;
+    const sub = first ? second : '';
+    let right = '';
+    if (it.date) right = '<span class="e-date">' + esc(it.date) + '</span>';
+    else if (it.meta) right = '<span class="e-date e-link">' + anchor(it.meta.text, it.meta.href) + '</span>';
+    const endCls = last ? 's-end' : 'e-end';
+    const blocks = [];
+    const hasHead = name || sub || right;
+    if (hasHead) {
+      blocks.push({
+        cls: 'entry-head' + (it.lines.length ? '' : ' ' + endCls),
+        html: '<div class="e-top"><span class="e-name">' + (it.href ? anchor(name, it.href) : esc(name)) + '</span>' + right + '</div>' +
+          (sub ? '<div class="e-sub">' + esc(sub) + '</div>' : ''),
+        keep: it.lines.length > 0
+      });
+    }
+    const n = it.lines.length;
+    it.lines.forEach((ln, i) => {
+      blocks.push({
+        cls: 'e-line ' + (ln.bullet ? 'b' : 'p') + (i === n - 1 ? ' ' + endCls : ''),
+        html: '<span>' + esc(ln.text) + '</span>',
+        // keep the heading with the first two lines and the last two lines together (no orphans / widows)
+        keep: n >= 2 && (i === 0 || i === n - 2)
+      });
+    });
+    return blocks;
+  }
+
+  function sectionBlocks(sec, o) {
+    const out = [{ cls: 'sec-title', html: '<span>' + esc(sec.title) + '</span>', keep: true }];
+    if (sec.kind === 'skills') out.push({ cls: 'skills s-end', html: skillsHtml(sec.items, o.skills), keep: false });
+    else if (sec.kind === 'languages') out.push({ cls: 'langs-blk s-end', html: langsHtml(sec.items), keep: false });
+    else sec.items.forEach((it, i) => out.push(...entryBlocks(sec, it, o, i === sec.items.length - 1)));
+    return out;
+  }
+
+  /** Sidebar content is its own flow of blocks, so a long list continues on the next page instead of being clipped. */
+  function sidebarBlocks(model, sections) {
+    const out = [{ cls: 'sd-head', html: headerHtml(model, true), keep: false }];
+    sections.forEach((sec) => {
+      out.push({ cls: 'sd-h', html: esc(sec.title), keep: true });
+      sec.items.forEach((it, idx) => {
+        let h;
+        if (sec.kind === 'skills') {
+          const on = U.clamp(Math.round(it.level / 20), 1, 5);
+          h = '<div class="sd-name">' + esc(it.name) + '</div><div class="sd-dots">' +
+            [1, 2, 3, 4, 5].map((i) => '<span class="sd-dot' + (i <= on ? ' on' : '') + '"></span>').join('') + '</div>';
+        } else if (sec.kind === 'languages') {
+          h = '<div class="sd-name">' + esc(it.name) + '</div>' + (it.proficiency ? '<div class="sd-sub">' + esc(it.proficiency) + '</div>' : '');
+        } else {
+          h = '<div class="sd-name">' + esc(it.primary || it.secondary) + '</div>' +
+            (it.primary && it.secondary ? '<div class="sd-sub">' + esc(it.secondary) + '</div>' : '') +
+            (it.date ? '<div class="sd-sub">' + esc(it.date) + '</div>' : '') +
+            it.lines.map((l) => '<div class="sd-sub">' + esc(l.text) + '</div>').join('');
+        }
+        out.push({ cls: 'sd-item' + (idx === sec.items.length - 1 ? ' last' : ''), html: h, keep: false });
+      });
+    });
+    return out;
+  }
+
+  // ---------------------------------------------------------------- registry
+  const registry = {
+    modern:    { id: 'modern', name: 'Modern', desc: 'Clean centred header with an accent rule and skill chips. A safe pick for almost any role.', tags: ['ATS-friendly', 'One column'], font: 'inter', layout: 'stack', icons: true, skills: 'tags' },
+    classic:   { id: 'classic', name: 'Classic', desc: 'Traditional serif layout with thin rules. Best for law, finance, academia and conservative employers.', tags: ['ATS-friendly', 'Serif'], font: 'lora', layout: 'stack', icons: false, skills: 'inline' },
+    corporate: { id: 'corporate', name: 'Corporate', desc: 'Bold header band and structured sections. Suits management, consulting and finance.', tags: ['Bold header', 'Skill levels'], font: 'inter', layout: 'band', icons: true, skills: 'grid', roleFirst: true },
+    creative:  { id: 'creative', name: 'Creative', desc: 'Colour sidebar with skill dots. Good for design, marketing and early-career profiles.', tags: ['Sidebar', 'Colourful'], font: 'inter', layout: 'sidebar', icons: true, sidebar: ['skills', 'certifications', 'languages'], skills: 'tags' },
+    compact:   { id: 'compact', name: 'Compact', desc: 'Dense one-page layout with smaller type. Fits a long career on a single sheet.', tags: ['Space-saving', 'ATS-friendly'], font: 'inter', layout: 'stack', icons: false, skills: 'inline', roleFirst: false },
+    timeline:  { id: 'timeline', name: 'Timeline', desc: 'Vertical accent line with dots for each role. Makes career progress easy to follow.', tags: ['Visual', 'One column'], font: 'inter', layout: 'stack', icons: true, skills: 'tags' }
+  };
+
+  const SIZE = { s: 0.92, m: 1, l: 1.08 };
+  const SPACE = { compact: 0.72, normal: 1, relaxed: 1.3 };
+
+  function pageStyle(design, tpl) {
+    const a = design.accent;
+    const fontKey = design.font === 'auto' ? tpl.font : design.font;
+    const f = RD.FONTS[fontKey] || RD.FONTS.inter;
+    const side2 = U.shade(a, -0.35);
+    const vars = {
+      '--accent': a, '--accent-dark': side2, '--accent-deep': U.shade(a, -0.72),
+      '--accent-soft': U.mix(a, '#ffffff', 0.9), '--accent-mid': U.mix(a, '#ffffff', 0.68),
+      '--on-accent': U.inkOn(a), '--side-ink': U.inkOn(side2),
+      '--f-body': f.body, '--f-head': f.head, '--fs': SIZE[design.size] || 1, '--sp': SPACE[design.spacing] || 1
+    };
+    return Object.keys(vars).map((k) => k + ':' + vars[k]).join(';');
+  }
+
+  function blockHtml(b) { return '<div class="blk ' + b.cls + '">' + b.html + '</div>'; }
+
+  function makeCtx(model, tpl) {
+    const sidebarKeys = tpl.sidebar || [];
+    const side = model.sections.filter((s) => sidebarKeys.includes(s.key));
+    const main = model.sections.filter((s) => !sidebarKeys.includes(s.key));
+    const blocks = [];
+    if (model.personal.summary) blocks.push({ cls: 'summary s-end', html: esc(model.personal.summary), keep: false });
+    main.forEach((sec) => blocks.push(...sectionBlocks(sec, tpl)));
+    const design = model.design;
+    return {
+      model, tpl, design, blocks,
+      sideBlocks: tpl.layout === 'sidebar' ? sidebarBlocks(model, side) : [],
+      style: pageStyle(design, tpl),
+      headerHtml: tpl.layout === 'sidebar' ? '' : headerHtml(model, tpl.icons)
+    };
+  }
+
+  function frame(ctx, i, flowHtml, sideHtml, extraCls) {
+    const first = i === 0;
+    const cls = 'rf-page tpl-' + ctx.tpl.id + (first ? ' p-first' : ' p-next') + ' size-' + (ctx.design.page === 'letter' ? 'letter' : 'a4') +
+      (ctx.design.bullets === false ? ' no-bullets' : '') + (extraCls ? ' ' + extraCls : '');
+    let inner;
+    if (ctx.tpl.layout === 'sidebar') {
+      inner = '<div class="pg-inner"><aside class="sidebar"><div class="sflow">' + (sideHtml || '') + '</div></aside><div class="main"><div class="flow">' + flowHtml + '</div></div></div>';
+    } else if (ctx.tpl.layout === 'band') {
+      inner = '<div class="pg-inner">' + (first ? '<header class="band">' + ctx.headerHtml + '</header>' : '') + '<div class="body"><div class="flow">' + flowHtml + '</div></div></div>';
+    } else {
+      inner = '<div class="pg-inner">' + (first ? '<header class="hdr">' + ctx.headerHtml + '</header>' : '') + '<div class="flow">' + flowHtml + '</div></div>';
+    }
+    return '<section class="' + cls + '" style="' + esc(ctx.style) + '">' + inner + '</section>';
+  }
+
+  // ---------------------------------------------------------------- pure paging (no DOM)
+  /**
+   * @param blocks  [{keep}] - keep=true means "stay on the same page as the next block"
+   * @param heights outer height of each block including its margins
+   * @param trail   bottom margin of each block (ignored when a block ends a page)
+   * @returns array of pages, each an array of block indexes
+   */
+  function pack(blocks, heights, trail, avail0, availN) {
+    const chains = [];
+    let cur = [];
+    blocks.forEach((b, i) => {
+      cur.push(i);
+      if (!b.keep || i === blocks.length - 1) { chains.push(cur); cur = []; }
+    });
+    const pages = [[]];
+    let used = 0;
+    let avail = avail0;
+    const newPage = () => { pages.push([]); used = 0; avail = availN; };
+    const sum = (idx) => idx.reduce((s, i) => s + heights[i], 0);
+    chains.forEach((chain) => {
+      let rest = chain;
+      let guard = 0;
+      while (rest.length && guard++ < 10000) {
+        const page = pages[pages.length - 1];
+        const need = sum(rest) - trail[rest[rest.length - 1]];
+        if (used + need <= avail + 0.01) { page.push(...rest); used += sum(rest); rest = []; break; }
+        if (page.length && need <= availN + 0.01) { newPage(); continue; }      // fits on a fresh page: move it whole
+        // too big for any page (or the page is still empty): split the chain where it stops fitting
+        let k = 0, acc = 0;
+        while (k < rest.length && used + acc + heights[rest[k]] - trail[rest[k]] <= avail + 0.01) { acc += heights[rest[k]]; k++; }
+        if (k === 0) {
+          if (page.length) { newPage(); continue; }
+          k = 1; acc = heights[rest[0]];                                              // force progress
+        }
+        page.push(...rest.slice(0, k)); used += acc; rest = rest.slice(k);
+        if (rest.length) newPage();
+      }
+    });
+    if (pages.length > 1 && !pages[pages.length - 1].length) pages.pop();
+    return pages;
+  }
+
+  // ---------------------------------------------------------------- measuring + rendering
+  let stage = null;
+  function getStage() {
+    if (stage && stage.isConnected) return stage;
+    stage = root.document.createElement('div');
+    stage.id = 'rf-stage';
+    stage.setAttribute('aria-hidden', 'true');
+    stage.style.cssText = 'position:absolute;left:-12000px;top:0;visibility:hidden;pointer-events:none;contain:layout style';
+    root.document.body.appendChild(stage);
+    return stage;
+  }
+
+  const Templates = {
+    registry,
+    pack,
+    list() { return Object.keys(registry).map((k) => registry[k]); },
+    get(id) { return registry[id] || registry.modern; },
+    SAFETY: 3,
+
+    /** @returns {{pages: string[], count: number, fallback: boolean}} each page is a complete HTML string */
+    render(model, templateId) {
+      const tpl = this.get(templateId || model.template);
+      const ctx = makeCtx(model, tpl);
+      const html = (list) => list.map(blockHtml).join('');
+      const allMain = html(ctx.blocks), allSide = html(ctx.sideBlocks);
+      const fallback = () => ({ pages: [frame(ctx, 0, allMain, allSide, 'rf-overflow')], count: 1, fallback: true });
+      if (!root.document || !root.document.body) return fallback();
+
+      const st = getStage();
+      st.innerHTML = '<div class="measure measure-all">' + frame(ctx, 0, allMain, allSide) + '</div><div class="measure">' +
+        frame(ctx, 0, '', '') + '</div><div class="measure">' + frame(ctx, 1, '', '') + '</div>';
+      const [mAll, m0, m1] = st.children;
+      const room = (el, sel) => el.querySelector(sel).getBoundingClientRect().height - this.SAFETY;
+      const measure = (container, count) => {
+        const kids = Array.prototype.slice.call(container.children);
+        const heights = [], trail = [];
+        kids.forEach((el) => {
+          const cs = root.getComputedStyle(el);
+          const mt = parseFloat(cs.marginTop) || 0, mb = parseFloat(cs.marginBottom) || 0;
+          heights.push(el.getBoundingClientRect().height + mt + mb);
+          trail.push(mb);
+        });
+        return { heights, trail, ok: kids.length === count && heights.every((h) => isFinite(h)) };
+      };
+      const main = { avail0: room(m0, '.flow'), availN: room(m1, '.flow'), m: measure(mAll.querySelector('.flow'), ctx.blocks.length) };
+      const sideOn = ctx.sideBlocks.length > 0;
+      const side = sideOn ? { avail0: room(m0, '.sflow'), availN: room(m1, '.sflow'), m: measure(mAll.querySelector('.sflow'), ctx.sideBlocks.length) } : null;
+      st.innerHTML = '';
+
+      const good = (x) => x.avail0 > 60 && x.availN > 60 && x.m.ok;
+      if (!good(main) || (side && !good(side))) return fallback();
+
+      const mainPages = pack(ctx.blocks, main.m.heights, main.m.trail, main.avail0, main.availN);
+      const sidePages = side ? pack(ctx.sideBlocks, side.m.heights, side.m.trail, side.avail0, side.availN) : [[]];
+      const count = Math.max(mainPages.length, sidePages.length);
+      const pages = [];
+      for (let i = 0; i < count; i++) {
+        pages.push(frame(ctx, i,
+          (mainPages[i] || []).map((b) => blockHtml(ctx.blocks[b])).join(''),
+          (sidePages[i] || []).map((b) => blockHtml(ctx.sideBlocks[b])).join('')));
+      }
+      return { pages, count, fallback: false };
+    },
+
+    /** CSS for the print page size, e.g. injected into <style id="rf-page-size"> */
+    pageSizeCss(design) {
+      return '@page{size:' + (design.page === 'letter' ? '8.5in 11in' : '210mm 297mm') + ';margin:0}';
+    }
+  };
+
+  root.Templates = Templates;
+  if (typeof module !== 'undefined' && module.exports) module.exports = Templates;
+})(typeof window !== 'undefined' ? window : globalThis);

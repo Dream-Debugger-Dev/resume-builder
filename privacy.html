@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Privacy Policy | ResumeForge</title>
+  <meta name="description" content="What ResumeForge stores, what stays in your browser, and which third-party services the site uses.">
+  <meta name="robots" content="index, follow">
+  <meta name="theme-color" content="#5B52F0">
+  <link rel="canonical" href="https://dream-debugger-dev.github.io/resume-builder/privacy.html">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%236C63FF'/><text x='50' y='68' font-size='55' font-family='Arial' font-weight='bold' fill='white' text-anchor='middle'>R</text></svg>">
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('theme');
+        if (t !== 'dark' && t !== 'light') t = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        document.documentElement.setAttribute('data-theme', t);
+      } catch (e) { document.documentElement.setAttribute('data-theme', 'light'); }
+    })();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Poppins:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" integrity="sha384-t1nt8BQoYMLFN5p42tRAtuAAFQaCQODekUVeKKZrEnEyp4H2R0RHFz0KWpmj7i8g" crossorigin="anonymous" referrerpolicy="no-referrer">
+  <link rel="stylesheet" href="css/landing.css?v=3.0.0">
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-7PTNR1N5GQ"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+    gtag('config', 'G-7PTNR1N5GQ');
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="lp-header">
+    <div class="container lp-header-inner">
+      <a href="./" class="logo" aria-label="ResumeForge home"><i class="fas fa-file-lines" aria-hidden="true"></i><span>ResumeForge</span></a>
+      <div class="lp-actions">
+        <button type="button" class="btn btn-icon" id="theme-toggle" aria-label="Switch to dark mode"><i class="fas fa-moon" aria-hidden="true"></i></button>
+        <a href="builder.html" class="btn btn-primary btn-sm">Build my resume <i class="fas fa-arrow-right" aria-hidden="true"></i></a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="legal">
+    <div class="container">
+      <h1>Privacy policy</h1>
+      <p class="updated">Last updated 30 November 2026</p>
+      <p>ResumeForge is a free resume builder that runs in your browser. This page explains in plain language what happens to your information.</p>
+
+      <h2>Your resume stays on your device</h2>
+      <p>Everything you type is kept in your browser's local storage. It is not sent to a server, and the project has no accounts or database. PDF and Word files are created on your device. Job descriptions you paste into Job match are compared with your resume in your browser only.</p>
+
+      <h2>What is saved in your browser</h2>
+      <table>
+        <tr><th>Key</th><th>What it holds</th></tr>
+        <tr><td><code>resumeforge.v3</code></td><td>Your resume content, chosen template and design settings.</td></tr>
+        <tr><td><code>rf.jobdesc</code></td><td>The last job description you pasted into Job match.</td></tr>
+        <tr><td><code>theme</code>, <code>tutorialCompleted</code>, <code>welcomeDismissed</code>, <code>pdfTipSeen</code></td><td>Small preference flags (dark mode, tour and tips already seen).</td></tr>
+        <tr><td><code>resumeforge.v3.corrupt-backup</code></td><td>Only if saved data could not be read: a copy of it, so nothing is silently lost.</td></tr>
+      </table>
+      <p>You can remove all of it by clearing this site's data in your browser settings. Doing so also deletes your saved resume, so export a backup first (Save, then Backup).</p>
+
+      <h2>Third-party services the site uses</h2>
+      <table>
+        <tr><th>Service</th><th>Why</th><th>What it may receive</th></tr>
+        <tr><td>Google Analytics</td><td>Anonymous page-view statistics for the site.</td><td>Page address, browser and device type, approximate location from the IP address, and a cookie ID. It never receives your resume content.</td></tr>
+        <tr><td>Google Fonts</td><td>Typefaces used on the pages and in resumes.</td><td>Your IP address and browser details, as for any web request.</td></tr>
+        <tr><td>cdnjs (Cloudflare)</td><td>Icons, and the PDF reader used by PDF import.</td><td>Your IP address and browser details.</td></tr>
+        <tr><td>unpkg</td><td>The Word (.docx) library, loaded only when you download a Word file.</td><td>Your IP address and browser details.</td></tr>
+        <tr><td>Formspree</td><td>Delivers messages sent through the contact form.</td><td>The name, email and message you type into that form.</td></tr>
+        <tr><td>GitHub Pages</td><td>Hosts the site.</td><td>Standard server logs, such as your IP address.</td></tr>
+      </table>
+      <p>The libraries loaded from cdnjs and unpkg are pinned with Subresource Integrity checks, so a changed file is refused by your browser.</p>
+
+      <h2>Your choices</h2>
+      <ul>
+        <li>Block Google Analytics with a tracking blocker. ResumeForge works the same without it.</li>
+        <li>Skip the contact form and open an issue on <a href="https://github.com/Dream-Debugger-Dev/resume-builder" rel="noopener">GitHub</a> instead.</li>
+        <li>Use Backup (JSON) to keep your own copy of your data, and the New button to clear it.</li>
+      </ul>
+
+      <h2>Children</h2>
+      <p>The site is a general-purpose tool and is not aimed at children under 13.</p>
+
+      <h2>Changes</h2>
+      <p>If this policy changes, the date above changes with it. The full history is in the project's public repository.</p>
+
+      <h2>Contact</h2>
+      <p>Questions about this policy: use the <a href="index.html#contact">contact form</a>.</p>
+    </div>
+  </main>
+
+  <footer class="lp-footer">
+    <div class="container">
+      <div class="lp-footer-bottom"><span>&copy; <span id="year">2026</span> ResumeForge. Open source under the MIT license.</span><span><a href="./" style="color:#A7AEC6">Home</a> &middot; <a href="privacy.html" style="color:#A7AEC6">Privacy</a> &middot; <a href="terms.html" style="color:#A7AEC6">Terms</a></span></div>
+    </div>
+  </footer>
+  <script src="js/landing.js?v=3.0.0"></script>
+</body>
+</html>

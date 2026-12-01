@@ -1,297 +1,160 @@
-// ===== Interactive Tutorial / Guided Tour =====
-const Tutorial = {
-  currentStep: 0,
-  overlay: null,
-  tooltip: null,
-  isActive: false,
+// ===== Guided tour =====
+(function (root) {
+  'use strict';
+  const doc = root.document;
+  const KEY = 'tutorialCompleted';
 
-  steps: [
-    {
-      target: '.logo',
-      title: 'Welcome to ResumeForge! 👋',
-      text: 'This is your free professional resume builder. Let\'s take a quick tour so you can create an amazing resume in minutes.',
-      position: 'bottom'
+  const STEPS = [
+    { target: '.logo', title: 'Welcome to ResumeForge 3', text: 'Build a professional resume in minutes. Everything happens in your browser. Here is a one-minute tour.', side: 'bottom' },
+    { target: '#main-tabs', title: 'Four workspaces', text: 'Content is where you type. Design changes colours, fonts and layout. Check scores your resume. Job match compares it with a job post.', side: 'bottom', before: () => root.ResumeApp && root.ResumeApp.switchTab('content') },
+    { target: '#step-chips', title: 'Eleven sections, any order', text: 'Jump to any section. A number shows how many entries it has. Skip what you do not need.', side: 'bottom' },
+    { target: '.form-step.active', title: 'Fill in your details', text: 'Changes save automatically in this browser and appear in the preview straight away.', side: 'right' },
+    { target: '#form-nav', title: 'Move through the sections', text: 'Use Previous and Next, or Alt+Shift with the arrow keys.', side: 'top' },
+    { target: '.pv-toolbar', title: 'A real page preview', text: 'This is the actual A4 or Letter sheet. The page count shows if it spills onto a second page. Zoom with the buttons or Ctrl and the mouse wheel.', side: 'bottom', needsPreview: true },
+    { target: '#btn-templates', title: 'Six templates', text: 'Switch templates any time. The gallery shows your own details in each one, and nothing you typed is lost.', side: 'bottom', needsPreview: true },
+    { target: '#tab-design', title: 'Make it yours', text: 'Pick an accent colour and font, change spacing and page size, reorder sections or hide ones you do not want.', side: 'bottom', before: () => root.ResumeApp && root.ResumeApp.switchTab('design') },
+    { target: '#tab-check', title: 'Resume check', text: 'Get a score with specific fixes: numbers in your bullets, weak wording, length, dates and more.', side: 'bottom', before: () => root.ResumeApp && root.ResumeApp.switchTab('check') },
+    { target: '#tab-match', title: 'Match a job post', text: 'Paste a job description to see which keywords your resume covers and which it misses. Do this for each application.', side: 'bottom', before: () => root.ResumeApp && root.ResumeApp.switchTab('match') },
+    { target: '#btn-import-main', title: 'Bring a resume in', text: 'Import a JSON backup or a text-based PDF. You can also drag a file anywhere onto the page. You review everything before it is applied.', side: 'bottom', before: () => root.ResumeApp && root.ResumeApp.switchTab('content') },
+    { target: '#btn-download-main', title: 'Download', text: 'PDF keeps your text selectable, which is what applicant tracking systems need. Word is there if you want to keep editing offline.', side: 'bottom' },
+    { target: null, title: 'You are ready', text: 'Tip: the Sample option under Import fills in a made-up resume so you can explore. Good luck with the applications.', side: 'center' }
+  ];
+
+  const T = {
+    active: false, index: 0, steps: [], overlay: null, spot: null, tip: null, prevFocus: null, onResize: null, onKey: null,
+
+    completed() { try { return !!root.localStorage.getItem(KEY); } catch (e) { return true; } },
+
+    start() {
+      if (this.active) return;
+      this.active = true;
+      this.prevFocus = doc.activeElement;
+      doc.getElementById('btn-tutorial').classList.remove('pulse');
+      doc.getElementById('btn-tutorial-h').classList.remove('pulse-h');
+      this.build();
+      this.steps = STEPS;
+      this.show(0, 1);
+      this.onResize = () => this.place();
+      this.onKey = (e) => {
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); this.end(); }
+        else if (e.key === 'ArrowRight') { e.preventDefault(); this.next(); }
+        else if (e.key === 'ArrowLeft') { e.preventDefault(); this.prev(); }
+      };
+      root.addEventListener('resize', this.onResize);
+      doc.addEventListener('keydown', this.onKey, true);
     },
-    {
-      target: '.step-progress',
-      title: 'Eleven Steps, Fully Flexible 📝',
-      text: 'Build your resume across 11 sections: Personal, Education, Experience, Skills, Projects, Certifications, Languages, Awards, Volunteer, Publications, and Custom Sections. Click any step to jump straight to it — scroll horizontally if they overflow.',
-      position: 'bottom'
+
+    build() {
+      this.overlay = doc.createElement('div');
+      this.overlay.className = 'tutorial-overlay';
+      this.spot = doc.createElement('div');
+      this.spot.className = 'tutorial-spotlight';
+      this.overlay.appendChild(this.spot);
+      this.tip = doc.createElement('div');
+      this.tip.className = 'tutorial-tooltip';
+      this.tip.setAttribute('role', 'dialog');
+      this.tip.setAttribute('aria-modal', 'true');
+      this.tip.setAttribute('aria-labelledby', 'tt-title');
+      this.tip.innerHTML = '<div class="tutorial-tooltip-header"><span class="tutorial-step-counter"></span>' +
+        '<button type="button" class="tutorial-skip-btn" aria-label="Close tour">\u2715</button></div>' +
+        '<h4 class="tutorial-tooltip-title" id="tt-title"></h4><p class="tutorial-tooltip-text" id="tt-text"></p>' +
+        '<div class="tutorial-tooltip-footer"><button type="button" class="tutorial-btn tutorial-btn-prev">Back</button>' +
+        '<button type="button" class="tutorial-btn tutorial-btn-next">Next</button></div>';
+      doc.body.appendChild(this.overlay);
+      doc.body.appendChild(this.tip);
+      this.tip.querySelector('.tutorial-btn-next').addEventListener('click', () => this.next());
+      this.tip.querySelector('.tutorial-btn-prev').addEventListener('click', () => this.prev());
+      this.tip.querySelector('.tutorial-skip-btn').addEventListener('click', () => this.end());
     },
-    {
-      target: '.form-step.active',
-      title: 'Fill Your Details ✍️',
-      text: 'Start with your personal info. Fields marked with * are required; everything else is optional but helps strengthen your resume. Changes auto-save as you type.',
-      position: 'right'
+
+    isVisible(el) {
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 2 && r.height > 2 && root.getComputedStyle(el).visibility !== 'hidden';
     },
-    {
-      target: '#btn-next',
-      title: 'Navigate Between Sections ➡️',
-      text: 'Use Previous and Next to move between sections, or click any step number at the top to jump directly. Pro tip: Ctrl + ← / → also works.',
-      position: 'top'
+
+    /** step index (skipping steps whose target is not on screen), dir = +1 / -1 */
+    show(i, dir) {
+      let n = i;
+      while (n >= 0 && n < this.steps.length) {
+        const s = this.steps[n];
+        if (s.before) s.before();
+        if (!s.target || this.isVisible(doc.querySelector(s.target))) break;
+        n += dir;
+      }
+      if (n < 0) { n = 0; }
+      if (n >= this.steps.length) { this.end(); return; }
+      this.index = n;
+      const s = this.steps[n];
+      const visibleSteps = this.steps.length;
+      this.tip.querySelector('.tutorial-step-counter').textContent = (n + 1) + ' / ' + visibleSteps;
+      this.tip.querySelector('.tutorial-tooltip-title').textContent = s.title;
+      this.tip.querySelector('.tutorial-tooltip-text').textContent = s.text;
+      this.tip.querySelector('.tutorial-btn-prev').style.visibility = n === 0 ? 'hidden' : 'visible';
+      const next = this.tip.querySelector('.tutorial-btn-next');
+      next.textContent = n === this.steps.length - 1 ? 'Finish' : 'Next';
+      const el = s.target ? doc.querySelector(s.target) : null;
+      if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center', inline: 'nearest' });
+      this.tip.classList.remove('tutorial-tooltip-animate');
+      root.requestAnimationFrame(() => { this.place(); void this.tip.offsetHeight; this.tip.classList.add('tutorial-tooltip-animate'); next.focus({ preventScroll: true }); });
     },
-    {
-      target: '.strength-bar-container',
-      title: 'Resume Strength Score 💪',
-      text: 'This bar tracks how complete your resume is. Filling core sections (Experience, Education, Skills) boosts it the most. Extras like Languages and Awards give smaller bonuses. Tips appear here to guide you.',
-      position: 'bottom'
+
+    place() {
+      if (!this.active) return;
+      const s = this.steps[this.index];
+      const el = s.target ? doc.querySelector(s.target) : null;
+      const tip = this.tip;
+      const vw = root.innerWidth, vh = root.innerHeight;
+      tip.style.cssText = '';
+      if (!el || !this.isVisible(el)) {
+        this.spot.style.cssText = 'display:none';
+        this.overlay.classList.add('dim');
+        tip.style.cssText = 'left:50%;top:50%;transform:translate(-50%,-50%)';
+        return;
+      }
+      this.overlay.classList.remove('dim');
+      const r = el.getBoundingClientRect();
+      const pad = 6;
+      const top = Math.max(0, r.top - pad), left = Math.max(0, r.left - pad);
+      const width = Math.min(vw - left, r.width + pad * 2), height = Math.min(vh - top, r.height + pad * 2);
+      this.spot.style.cssText = 'display:block;top:' + top + 'px;left:' + left + 'px;width:' + width + 'px;height:' + height + 'px';
+      if (vw < 640) {                       // phones: dock the card at the bottom or the top, whichever is free
+        const dockTop = r.top > vh / 2;
+        tip.style.cssText = 'left:12px;right:12px;width:auto;max-width:none;' + (dockTop ? 'top:12px' : 'bottom:12px');
+        return;
+      }
+      const tw = tip.offsetWidth, th = tip.offsetHeight, gap = 14;
+      const room = { bottom: vh - r.bottom, top: r.top, right: vw - r.right, left: r.left };
+      let side = s.side;
+      const need = { bottom: th + gap, top: th + gap, right: tw + gap, left: tw + gap };
+      if (room[side] < need[side]) side = ['bottom', 'top', 'right', 'left'].filter((k) => room[k] >= need[k])[0] || (room.bottom >= room.top ? 'bottom' : 'top');
+      let x, y;
+      if (side === 'bottom') { x = r.left + r.width / 2 - tw / 2; y = r.bottom + gap; }
+      else if (side === 'top') { x = r.left + r.width / 2 - tw / 2; y = r.top - th - gap; }
+      else if (side === 'right') { x = r.right + gap; y = r.top + r.height / 2 - th / 2; }
+      else { x = r.left - tw - gap; y = r.top + r.height / 2 - th / 2; }
+      x = Math.max(10, Math.min(x, vw - tw - 10));
+      y = Math.max(10, Math.min(y, vh - th - 10));
+      tip.style.left = x + 'px';
+      tip.style.top = y + 'px';
     },
-    {
-      target: '.preview-panel .preview-header',
-      title: 'Live Preview 👁️',
-      text: 'Your resume updates in real-time on the right as you type. No refresh needed.',
-      position: 'left',
-      mobileNote: 'On mobile, tap the "Preview" button at the bottom-right to see your resume.'
-    },
-    {
-      target: '.template-picker',
-      title: 'Switch Templates 🎨',
-      text: 'Choose from 3 professional designs: Modern (ATS-friendly, single column), Creative (sidebar with skills & languages), or Corporate (bold header, structured). All new sections render across all templates. Your data stays intact when switching.',
-      position: 'top'
-    },
-    {
-      target: '#btn-download-main',
-      title: 'Download Your Resume 📄',
-      text: 'Download as PDF (print-ready, best for applications) or Word (.docx) if you want to edit it later in Word or Google Docs. All sections are included in both formats.',
-      position: 'bottom'
-    },
-    {
-      target: '#btn-import-main',
-      title: 'Import from Anywhere 📂',
-      text: 'Bring in an existing resume from a JSON file OR a PDF. We support the JSON Resume standard, our native format, and fuzzy-match custom shapes. PDF extraction pulls text from any text-based PDF and maps it to the right sections — you\'ll see a review step before anything is applied.',
-      position: 'bottom'
-    },
-    {
-      target: '#btn-export-json',
-      title: 'Export / Save Your Data 💾',
-      text: 'Export all your resume data as a JSON file. Store it as a backup or use it on another device — just import it back.',
-      position: 'bottom'
-    },
-    {
-      target: '#btn-dark-mode',
-      title: 'Dark Mode 🌙',
-      text: 'Toggle between light and dark themes for comfortable editing. Your preference is saved automatically.',
-      position: 'bottom'
-    },
-    {
-      target: null,
-      title: 'You\'re All Set! 🚀',
-      text: 'Start filling in your details and watch your resume come to life. Use the "Suggestions" buttons on Summary, Experience, and Projects for industry-specific bullet points across 9+ fields. Happy building!',
-      position: 'center'
+
+    next() { if (this.index < this.steps.length - 1) this.show(this.index + 1, 1); else this.end(); },
+    prev() { if (this.index > 0) this.show(this.index - 1, -1); },
+
+    end() {
+      if (!this.active) return;
+      this.active = false;
+      if (this.overlay) this.overlay.remove();
+      if (this.tip) this.tip.remove();
+      this.overlay = this.tip = this.spot = null;
+      root.removeEventListener('resize', this.onResize);
+      doc.removeEventListener('keydown', this.onKey, true);
+      try { root.localStorage.setItem(KEY, 'true'); } catch (e) { /* storage blocked */ }
+      if (root.ResumeApp) root.ResumeApp.switchTab('content');
+      if (this.prevFocus && this.prevFocus.focus) this.prevFocus.focus();
     }
-  ],
+  };
 
-  start() {
-    // Don't restart if already active
-    if (this.isActive) return;
-    this.isActive = true;
-    this.currentStep = 0;
-    this.createOverlay();
-    this.createTooltip();
-    this.showStep(0);
-  },
-
-  createOverlay() {
-    // Spotlight overlay using 4 divs around the target
-    this.overlay = document.createElement('div');
-    this.overlay.className = 'tutorial-overlay';
-    this.overlay.innerHTML = `
-      <div class="tutorial-overlay-top"></div>
-      <div class="tutorial-overlay-left"></div>
-      <div class="tutorial-overlay-right"></div>
-      <div class="tutorial-overlay-bottom"></div>
-      <div class="tutorial-spotlight"></div>
-    `;
-    document.body.appendChild(this.overlay);
-  },
-
-  createTooltip() {
-    this.tooltip = document.createElement('div');
-    this.tooltip.className = 'tutorial-tooltip';
-    this.tooltip.innerHTML = `
-      <div class="tutorial-tooltip-arrow"></div>
-      <div class="tutorial-tooltip-header">
-        <span class="tutorial-step-counter"></span>
-        <button class="tutorial-skip-btn" title="Skip tutorial">✕</button>
-      </div>
-      <h4 class="tutorial-tooltip-title"></h4>
-      <p class="tutorial-tooltip-text"></p>
-      <div class="tutorial-tooltip-footer">
-        <button class="tutorial-btn tutorial-btn-prev">← Back</button>
-        <button class="tutorial-btn tutorial-btn-next">Next →</button>
-      </div>
-    `;
-    document.body.appendChild(this.tooltip);
-
-    // Event listeners
-    this.tooltip.querySelector('.tutorial-btn-next').addEventListener('click', () => this.next());
-    this.tooltip.querySelector('.tutorial-btn-prev').addEventListener('click', () => this.prev());
-    this.tooltip.querySelector('.tutorial-skip-btn').addEventListener('click', () => this.end());
-  },
-
-  showStep(index) {
-    if (index < 0 || index >= this.steps.length) {
-      this.end();
-      return;
-    }
-
-    this.currentStep = index;
-    const step = this.steps[index];
-    const target = step.target ? document.querySelector(step.target) : null;
-
-    // Update counter
-    this.tooltip.querySelector('.tutorial-step-counter').textContent =
-      `${index + 1} / ${this.steps.length}`;
-
-    // Update content
-    this.tooltip.querySelector('.tutorial-tooltip-title').textContent = step.title;
-
-    let text = step.text;
-    if (step.mobileNote && window.innerWidth <= 1024) {
-      text += ' ' + step.mobileNote;
-    }
-    this.tooltip.querySelector('.tutorial-tooltip-text').textContent = text;
-
-    // Update buttons
-    const prevBtn = this.tooltip.querySelector('.tutorial-btn-prev');
-    const nextBtn = this.tooltip.querySelector('.tutorial-btn-next');
-    prevBtn.style.visibility = index === 0 ? 'hidden' : 'visible';
-    nextBtn.textContent = index === this.steps.length - 1 ? 'Finish ✓' : 'Next →';
-
-    // Position spotlight and tooltip
-    if (target) {
-      this.positionSpotlight(target);
-      this.positionTooltip(target, step.position);
-      target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    } else {
-      // Center mode (no target)
-      this.hideSpotlight();
-      this.centerTooltip();
-    }
-
-    // Animate in
-    this.tooltip.classList.remove('tutorial-tooltip-animate');
-    void this.tooltip.offsetHeight;
-    this.tooltip.classList.add('tutorial-tooltip-animate');
-  },
-
-  positionSpotlight(target) {
-    const rect = target.getBoundingClientRect();
-    const pad = 8;
-    const spotlight = this.overlay.querySelector('.tutorial-spotlight');
-    const overlayTop = this.overlay.querySelector('.tutorial-overlay-top');
-    const overlayLeft = this.overlay.querySelector('.tutorial-overlay-left');
-    const overlayRight = this.overlay.querySelector('.tutorial-overlay-right');
-    const overlayBottom = this.overlay.querySelector('.tutorial-overlay-bottom');
-
-    const top = rect.top - pad;
-    const left = rect.left - pad;
-    const width = rect.width + pad * 2;
-    const height = rect.height + pad * 2;
-
-    spotlight.style.cssText = `
-      top: ${top}px; left: ${left}px;
-      width: ${width}px; height: ${height}px;
-      display: block;
-    `;
-
-    overlayTop.style.cssText = `height: ${Math.max(0, top)}px; left: 0; right: 0; top: 0;`;
-    overlayBottom.style.cssText = `top: ${top + height}px; left: 0; right: 0; bottom: 0;`;
-    overlayLeft.style.cssText = `top: ${top}px; left: 0; width: ${Math.max(0, left)}px; height: ${height}px;`;
-    overlayRight.style.cssText = `top: ${top}px; right: 0; left: ${left + width}px; height: ${height}px;`;
-
-    [overlayTop, overlayLeft, overlayRight, overlayBottom].forEach(el => el.style.display = 'block');
-  },
-
-  hideSpotlight() {
-    const spotlight = this.overlay.querySelector('.tutorial-spotlight');
-    spotlight.style.display = 'none';
-    this.overlay.querySelectorAll('.tutorial-overlay-top, .tutorial-overlay-left, .tutorial-overlay-right, .tutorial-overlay-bottom').forEach(el => {
-      el.style.cssText = 'top:0;left:0;right:0;bottom:0;';
-    });
-  },
-
-  positionTooltip(target, position) {
-    const rect = target.getBoundingClientRect();
-    const tt = this.tooltip;
-    const pad = 16;
-
-    // Reset
-    tt.style.top = '';
-    tt.style.left = '';
-    tt.style.right = '';
-    tt.style.bottom = '';
-    tt.style.transform = '';
-    tt.setAttribute('data-position', position);
-
-    // Measure tooltip
-    tt.style.visibility = 'hidden';
-    tt.style.display = 'block';
-    const ttRect = tt.getBoundingClientRect();
-    tt.style.visibility = '';
-
-    switch (position) {
-      case 'bottom':
-        tt.style.top = (rect.bottom + pad) + 'px';
-        tt.style.left = (rect.left + rect.width / 2 - ttRect.width / 2) + 'px';
-        break;
-      case 'top':
-        tt.style.top = (rect.top - ttRect.height - pad) + 'px';
-        tt.style.left = (rect.left + rect.width / 2 - ttRect.width / 2) + 'px';
-        break;
-      case 'left':
-        tt.style.top = (rect.top + rect.height / 2 - ttRect.height / 2) + 'px';
-        tt.style.left = (rect.left - ttRect.width - pad) + 'px';
-        break;
-      case 'right':
-        tt.style.top = (rect.top + rect.height / 2 - ttRect.height / 2) + 'px';
-        tt.style.left = (rect.right + pad) + 'px';
-        break;
-    }
-
-    // Clamp to viewport
-    const finalRect = tt.getBoundingClientRect();
-    if (finalRect.left < 10) tt.style.left = '10px';
-    if (finalRect.right > window.innerWidth - 10) {
-      tt.style.left = (window.innerWidth - ttRect.width - 10) + 'px';
-    }
-    if (finalRect.top < 10) tt.style.top = '10px';
-    if (finalRect.bottom > window.innerHeight - 10) {
-      tt.style.top = (window.innerHeight - ttRect.height - 10) + 'px';
-    }
-  },
-
-  centerTooltip() {
-    const tt = this.tooltip;
-    tt.setAttribute('data-position', 'center');
-    tt.style.top = '50%';
-    tt.style.left = '50%';
-    tt.style.transform = 'translate(-50%, -50%)';
-  },
-
-  next() {
-    if (this.currentStep < this.steps.length - 1) {
-      this.showStep(this.currentStep + 1);
-    } else {
-      this.end();
-    }
-  },
-
-  prev() {
-    if (this.currentStep > 0) {
-      this.showStep(this.currentStep - 1);
-    }
-  },
-
-  end() {
-    this.isActive = false;
-    if (this.overlay) { this.overlay.remove(); this.overlay = null; }
-    if (this.tooltip) { this.tooltip.remove(); this.tooltip = null; }
-    localStorage.setItem('tutorialCompleted', 'true');
-  },
-
-  // Check if should auto-start for first-time visitors
-  shouldAutoStart() {
-    return !localStorage.getItem('tutorialCompleted');
-  }
-};
+  root.Tutorial = T;
+})(window);

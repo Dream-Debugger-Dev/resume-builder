@@ -1,640 +1,803 @@
-// ===== Flexible Resume Importer =====
-// Supports:
-//   1. Our native JSON format
-//   2. JSON Resume standard (jsonresume.org)
-//   3. Fuzzy-matched custom JSON (common field aliases)
-//   4. PDF files via PDF.js (text extraction + heuristic parsing)
+// ===== Resume importer: JSON (native, JSON Resume, loose JSON) and text-based PDF =====
+(function (root) {
+  'use strict';
+  const U = root.Util || require('./util.js');
 
-const Importer = {
+  const PDFJS_SRC = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+  const PDFJS_WORKER = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  const PDFJS_INTEGRITY = 'sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e';
 
-  // ---------------- Public API ----------------
-  async importFile(file) {
-    const name = (file.name || '').toLowerCase();
-    const isPdf = name.endsWith('.pdf') || file.type === 'application/pdf';
-    const isJson = name.endsWith('.json') || file.type === 'application/json';
+  // ---------------------------------------------------------------- shared helpers
+  const pick = (o, ...keys) => {
+    for (const k of keys) { const v = o[k]; if (v !== undefined && v !== null && v !== '') return v; }
+    return '';
+  };
+  const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+  const asText = (v) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '');
 
-    if (isPdf) return this._importPdf(file);
-    if (isJson) return this._importJson(file);
-
-    // Try JSON anyway as a fallback
-    try { return await this._importJson(file); }
-    catch { throw new Error('Unsupported file type. Please upload a .json or .pdf file.'); }
-  },
-
-  // ---------------- JSON Import ----------------
-  _importJson(file) {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        try {
-          const parsed = JSON.parse(e.target.result);
-          const result = this._normalizeJson(parsed);
-          resolve(result);
-        } catch (err) {
-          reject(new Error('Invalid JSON file: ' + err.message));
-        }
-      };
-      reader.onerror = () => reject(new Error('Could not read file'));
-      reader.readAsText(file);
-    });
-  },
-
-  _normalizeJson(raw) {
-    const imported = { skipped: [], imported: [], source: 'json' };
-    const out = this._emptyShape();
-
-    // Detect JSON Resume schema
-    if (raw.basics && typeof raw.basics === 'object') {
-      this._mapJsonResume(raw, out, imported);
+  /** String, or array of strings/objects -> bullet text. */
+  function descText(v) {
+    if (Array.isArray(v)) {
+      return v.map((x) => (isObj(x) ? asText(pick(x, 'text', 'description', 'summary', 'name')) : asText(x)).trim())
+        .filter(Boolean).map((s) => '\u2022 ' + s).join('\n');
     }
-    // Detect our native shape
-    else if (raw.personal && typeof raw.personal === 'object') {
-      this._mapNative(raw, out, imported);
-    }
-    // Fall back to fuzzy mapping on flat object
-    else {
-      this._mapFuzzy(raw, out, imported);
-    }
+    return asText(v);
+  }
+  const combine = (summary, highlights) => [asText(summary).trim(), descText(highlights)].filter(Boolean).join('\n');
+  const listOf = (v) => (Array.isArray(v) ? v : []);
 
-    return { data: out, report: imported };
-  },
+  function skillLevel(level) {
+    if (typeof level === 'number' && isFinite(level)) return U.clamp(Math.round(level), 10, 100);
+    const s = String(level || '').toLowerCase();
+    if (/expert|master|native|fluent/.test(s)) return 100;
+    if (/advanced|senior|proficient/.test(s)) return 80;
+    if (/intermediate|mid|competent/.test(s)) return 60;
+    if (/beginner|basic|junior|novice|elementary/.test(s)) return 40;
+    return 80;
+  }
 
-  _emptyShape() {
-    return {
-      personal: { fullName: '', jobTitle: '', email: '', phone: '', location: '',
-                  linkedin: '', portfolio: '', summary: '' },
-      education: [], experience: [], skills: [], projects: [], certifications: [],
-      languages: [], awards: [], volunteer: [], publications: [], custom: [],
-      template: null
-    };
-  },
+  const KNOWN_NATIVE = ['version', 'personal', 'education', 'experience', 'skills', 'projects', 'certifications',
+    'languages', 'awards', 'volunteer', 'publications', 'custom', 'template', 'design'];
+  const KNOWN_JSONRESUME = ['basics', 'work', 'volunteer', 'education', 'awards', 'certificates', 'publications',
+    'skills', 'languages', 'interests', 'references', 'projects', '$schema', 'meta'];
 
-  // Our native JSON shape
-  _mapNative(raw, out, report) {
-    Object.assign(out.personal, raw.personal || {});
-    ['education','experience','skills','projects','certifications',
-     'languages','awards','volunteer','publications','custom'].forEach(k => {
-      if (Array.isArray(raw[k])) {
-        out[k] = raw[k].map(e => ({ ...e, id: e.id || this._genId() }));
-        if (out[k].length) report.imported.push(`${k} (${out[k].length})`);
+  function unknownKeys(raw, known) {
+    return Object.keys(raw).filter((k) => !known.includes(k));
+  }
+
+  const Importer = {
+    MAX_JSON_BYTES: 5 * 1024 * 1024,
+    MAX_PDF_BYTES: 20 * 1024 * 1024,
+    MAX_PDF_PAGES: 6,
+
+    // ---------------------------------------------------------------- public API
+    async importFile(file) {
+      const name = (file && file.name || '').toLowerCase();
+      const isPdf = name.endsWith('.pdf') || (file && file.type === 'application/pdf');
+      if (isPdf) {
+        if (file.size > this.MAX_PDF_BYTES) throw new Error('This PDF is larger than 20 MB.');
+        return this.importPdf(file);
       }
-    });
-    if (raw.template) out.template = raw.template;
-  },
-
-  // JSON Resume standard: https://jsonresume.org/schema/
-  _mapJsonResume(raw, out, report) {
-    const b = raw.basics || {};
-    out.personal.fullName = b.name || '';
-    out.personal.jobTitle = b.label || '';
-    out.personal.email = b.email || '';
-    out.personal.phone = b.phone || '';
-    out.personal.summary = b.summary || '';
-    out.personal.portfolio = b.url || b.website || '';
-    if (b.location) {
-      const loc = b.location;
-      out.personal.location = [loc.city, loc.region, loc.countryCode || loc.country]
-        .filter(Boolean).join(', ');
-    }
-    if (Array.isArray(b.profiles)) {
-      const li = b.profiles.find(p => (p.network || '').toLowerCase().includes('linkedin'));
-      if (li) out.personal.linkedin = li.url || '';
-      if (!out.personal.portfolio) {
-        const web = b.profiles.find(p => !(p.network || '').toLowerCase().includes('linkedin'));
-        if (web) out.personal.portfolio = web.url || '';
+      if (file.size > this.MAX_JSON_BYTES) throw new Error('This file is larger than 5 MB.');
+      if (!name.endsWith('.json') && file.type !== 'application/json' && file.type !== 'text/plain') {
+        throw new Error('Unsupported file type. Please choose a .json or .pdf file.');
       }
-    }
-    report.imported.push('personal info');
+      return this.parseJsonText(await file.text());
+    },
 
-    if (Array.isArray(raw.work)) {
-      out.experience = raw.work.map(w => ({
-        id: this._genId(),
-        company: w.name || w.company || '',
-        position: w.position || w.title || '',
-        startDate: w.startDate || '',
-        endDate: w.endDate || (w.endDate === null ? 'Present' : ''),
-        description: this._combineDescription(w.summary, w.highlights)
-      }));
-      if (out.experience.length) report.imported.push(`experience (${out.experience.length})`);
-    }
+    parseJsonText(text) {
+      let raw;
+      try { raw = JSON.parse(String(text).replace(/^\uFEFF/, '')); }
+      catch (e) { throw new Error('This file is not valid JSON: ' + e.message); }
+      return this.normalizeJson(raw);
+    },
 
-    if (Array.isArray(raw.education)) {
-      out.education = raw.education.map(e => ({
-        id: this._genId(),
-        institution: e.institution || e.school || '',
-        degree: e.studyType || e.degree || '',
-        field: e.area || e.field || '',
-        startDate: e.startDate || '',
-        endDate: e.endDate || '',
-        gpa: e.score || e.gpa || ''
-      }));
-      if (out.education.length) report.imported.push(`education (${out.education.length})`);
-    }
+    normalizeJson(raw) {
+      if (Array.isArray(raw) && raw.length === 1) raw = raw[0];
+      if (!isObj(raw)) throw new Error('This JSON file is not a resume. Expected an object with fields like "personal" or "basics".');
+      const report = { source: 'json', format: '', imported: [], skipped: [], warnings: [] };
+      let data;
+      if (isObj(raw.basics)) { report.format = 'JSON Resume'; data = this._mapJsonResume(raw, report); }
+      else if (isObj(raw.personal)) { report.format = 'ResumeForge'; data = this._mapNative(raw, report); }
+      else { report.format = 'Custom JSON'; data = this._mapLoose(raw, report); }
+      return { data, report };
+    },
 
-    if (Array.isArray(raw.skills)) {
-      out.skills = raw.skills.map(s => ({
-        id: this._genId(),
-        name: s.name || '',
-        level: this._skillLevelFromString(s.level)
-      }));
-      if (out.skills.length) report.imported.push(`skills (${out.skills.length})`);
-    }
-
-    if (Array.isArray(raw.projects)) {
-      out.projects = raw.projects.map(p => ({
-        id: this._genId(),
-        name: p.name || '',
-        tech: Array.isArray(p.keywords) ? p.keywords.join(', ') : (p.keywords || ''),
-        description: this._combineDescription(p.description, p.highlights),
-        link: p.url || ''
-      }));
-      if (out.projects.length) report.imported.push(`projects (${out.projects.length})`);
-    }
-
-    if (Array.isArray(raw.certificates)) {
-      out.certifications = raw.certificates.map(c => ({
-        id: this._genId(),
-        name: c.name || '',
-        issuer: c.issuer || '',
-        date: c.date || ''
-      }));
-      if (out.certifications.length) report.imported.push(`certifications (${out.certifications.length})`);
-    }
-
-    if (Array.isArray(raw.languages)) {
-      out.languages = raw.languages.map(l => ({
-        id: this._genId(),
-        name: l.language || l.name || '',
-        proficiency: l.fluency || l.proficiency || 'Fluent'
-      }));
-      if (out.languages.length) report.imported.push(`languages (${out.languages.length})`);
-    }
-
-    if (Array.isArray(raw.awards)) {
-      out.awards = raw.awards.map(a => ({
-        id: this._genId(),
-        title: a.title || '',
-        issuer: a.awarder || a.issuer || '',
-        date: a.date || '',
-        description: a.summary || a.description || ''
-      }));
-      if (out.awards.length) report.imported.push(`awards (${out.awards.length})`);
-    }
-
-    if (Array.isArray(raw.volunteer)) {
-      out.volunteer = raw.volunteer.map(v => ({
-        id: this._genId(),
-        organization: v.organization || '',
-        role: v.position || v.role || '',
-        startDate: v.startDate || '',
-        endDate: v.endDate || '',
-        description: this._combineDescription(v.summary, v.highlights)
-      }));
-      if (out.volunteer.length) report.imported.push(`volunteer (${out.volunteer.length})`);
-    }
-
-    if (Array.isArray(raw.publications)) {
-      out.publications = raw.publications.map(p => ({
-        id: this._genId(),
-        title: p.name || p.title || '',
-        publisher: p.publisher || '',
-        date: p.releaseDate || p.date || '',
-        link: p.url || p.link || '',
-        description: p.summary || p.description || ''
-      }));
-      if (out.publications.length) report.imported.push(`publications (${out.publications.length})`);
-    }
-
-    if (Array.isArray(raw.interests) && raw.interests.length) {
-      out.custom.push({
-        id: this._genId(),
-        title: 'Interests',
-        items: raw.interests.map(i => ({
-          id: this._genId(),
-          heading: i.name || '',
-          description: Array.isArray(i.keywords) ? i.keywords.join(', ') : ''
-        }))
+    // ---------------------------------------------------------------- ResumeForge JSON (v2 and v3)
+    _mapNative(raw, report) {
+      const out = { personal: isObj(raw.personal) ? raw.personal : {}, template: raw.template, design: raw.design };
+      const main = { education: 'institution', experience: 'company', skills: 'name', projects: 'name', certifications: 'name',
+        languages: 'name', awards: 'title', volunteer: 'organization', publications: 'title' };
+      Object.keys(main).forEach((k) => {
+        const list = listOf(raw[k]).map((e) => (typeof e === 'string' ? { [main[k]]: e } : e))
+          .filter(isObj).map((e) => (Array.isArray(e.description) ? Object.assign({}, e, { description: descText(e.description) }) : e));
+        out[k] = list;
+        if (list.length) report.imported.push(k + ' (' + list.length + ')');
       });
-      report.imported.push('interests (as custom section)');
-    }
-  },
+      out.custom = listOf(raw.custom).filter(isObj);
+      if (out.custom.length) report.imported.push('custom sections (' + out.custom.length + ')');
+      if (Object.values(out.personal).some((v) => asText(v).trim())) report.imported.unshift('personal details');
+      if (isObj(raw.design)) report.imported.push('design settings');
+      report.skipped = unknownKeys(raw, KNOWN_NATIVE);
+      return out;
+    },
 
-  // Fuzzy match from flat/unknown JSON
-  _mapFuzzy(raw, out, report) {
-    const lower = {};
-    for (const k in raw) lower[k.toLowerCase().replace(/[_\s-]/g, '')] = raw[k];
-
-    const find = (...aliases) => {
-      for (const a of aliases) {
-        const key = a.toLowerCase().replace(/[_\s-]/g, '');
-        if (lower[key] !== undefined && lower[key] !== null && lower[key] !== '') return lower[key];
+    // ---------------------------------------------------------------- JSON Resume (jsonresume.org)
+    _mapJsonResume(raw, report) {
+      const b = raw.basics;
+      const p = {
+        fullName: asText(b.name), jobTitle: asText(b.label), email: asText(b.email), phone: asText(b.phone),
+        summary: asText(b.summary), portfolio: asText(pick(b, 'url', 'website')), linkedin: '', location: ''
+      };
+      if (isObj(b.location)) {
+        p.location = [b.location.city, b.location.region, b.location.countryCode || b.location.country]
+          .map(asText).filter(Boolean).join(', ');
+      } else p.location = asText(b.location);
+      const profiles = listOf(b.profiles).filter(isObj);
+      const li = profiles.find((x) => /linkedin/i.test(asText(x.network) + asText(x.url)));
+      if (li) p.linkedin = asText(li.url) || ('linkedin.com/in/' + asText(li.username));
+      const others = profiles.filter((x) => x !== li);
+      if (!p.portfolio && others[0]) p.portfolio = asText(others[0].url);
+      if (others.length > (p.portfolio ? 0 : 1)) {
+        report.warnings.push('Only one website fits the header; extra profiles (' +
+          others.map((x) => asText(x.network) || 'link').join(', ') + ') were not imported.');
       }
-      return '';
-    };
+      report.imported.push('personal details');
 
-    out.personal.fullName = find('fullname', 'name', 'fullName') || '';
-    out.personal.jobTitle = find('jobtitle', 'title', 'position', 'role', 'headline', 'label');
-    out.personal.email = find('email', 'emailaddress', 'mail');
-    out.personal.phone = find('phone', 'phonenumber', 'mobile', 'tel');
-    out.personal.location = find('location', 'address', 'city');
-    out.personal.linkedin = find('linkedin', 'linkedinurl', 'linkedinprofile');
-    out.personal.portfolio = find('portfolio', 'website', 'url', 'homepage');
-    out.personal.summary = find('summary', 'about', 'bio', 'objective', 'profile');
-    report.imported.push('personal info (fuzzy)');
+      const d = U.fmtIsoDate;
+      const out = { personal: p };
+      out.experience = listOf(raw.work).filter(isObj).map((w) => ({
+        company: asText(pick(w, 'name', 'company')), position: asText(pick(w, 'position', 'title')),
+        startDate: d(asText(w.startDate)), endDate: d(asText(w.endDate)) || 'Present',
+        description: combine(w.summary, w.highlights)
+      }));
+      out.education = listOf(raw.education).filter(isObj).map((e) => ({
+        institution: asText(pick(e, 'institution', 'school')), degree: asText(pick(e, 'studyType', 'degree')),
+        field: asText(pick(e, 'area', 'field')), startDate: d(asText(e.startDate)), endDate: d(asText(e.endDate)),
+        gpa: asText(pick(e, 'score', 'gpa'))
+      }));
+      out.skills = [];
+      const seen = new Set();
+      listOf(raw.skills).forEach((s) => {
+        const items = typeof s === 'string' ? [{ name: s }]
+          : isObj(s) ? (listOf(s.keywords).length ? listOf(s.keywords).map((k) => ({ name: asText(k), level: s.level })) : [{ name: asText(s.name), level: s.level }])
+            : [];
+        items.forEach((i) => {
+          const n = i.name.trim();
+          if (n && !seen.has(n.toLowerCase())) { seen.add(n.toLowerCase()); out.skills.push({ name: n, level: skillLevel(i.level) }); }
+        });
+      });
+      out.projects = listOf(raw.projects).filter(isObj).map((x) => ({
+        name: asText(x.name), tech: listOf(x.keywords).map(asText).filter(Boolean).join(', '),
+        description: combine(x.description, x.highlights), link: asText(x.url)
+      }));
+      out.certifications = listOf(raw.certificates).filter(isObj).map((c) => ({ name: asText(c.name), issuer: asText(c.issuer), date: d(asText(c.date)) }));
+      out.languages = listOf(raw.languages).filter(isObj).map((l) => ({ name: asText(pick(l, 'language', 'name')), proficiency: asText(pick(l, 'fluency', 'proficiency')) || 'Fluent' }));
+      out.awards = listOf(raw.awards).filter(isObj).map((a) => ({
+        title: asText(a.title), issuer: asText(pick(a, 'awarder', 'issuer')), date: d(asText(a.date)), description: asText(pick(a, 'summary', 'description'))
+      }));
+      out.volunteer = listOf(raw.volunteer).filter(isObj).map((v) => ({
+        organization: asText(v.organization), role: asText(pick(v, 'position', 'role')),
+        startDate: d(asText(v.startDate)), endDate: d(asText(v.endDate)) || 'Present', description: combine(v.summary, v.highlights)
+      }));
+      out.publications = listOf(raw.publications).filter(isObj).map((x) => ({
+        title: asText(pick(x, 'name', 'title')), publisher: asText(x.publisher), date: d(asText(pick(x, 'releaseDate', 'date'))),
+        link: asText(pick(x, 'url', 'link')), description: asText(pick(x, 'summary', 'description'))
+      }));
+      out.custom = [];
+      const interests = listOf(raw.interests).filter(isObj);
+      if (interests.length) {
+        out.custom.push({ title: 'Interests', items: interests.map((i) => ({ heading: asText(i.name), description: listOf(i.keywords).map(asText).filter(Boolean).join(', ') })) });
+      }
+      const refs = listOf(raw.references).filter(isObj);
+      if (refs.length) {
+        out.custom.push({ title: 'References', items: refs.map((r) => ({ heading: asText(r.name), description: asText(r.reference) })) });
+      }
+      ['experience', 'education', 'skills', 'projects', 'certifications', 'languages', 'awards', 'volunteer', 'publications'].forEach((k) => {
+        if (out[k].length) report.imported.push(k + ' (' + out[k].length + ')');
+      });
+      if (interests.length) report.imported.push('interests (as a custom section)');
+      if (refs.length) report.imported.push('references (as a custom section)');
+      report.skipped = unknownKeys(raw, KNOWN_JSONRESUME).filter((k) => k !== '$schema' && k !== 'meta');
+      return out;
+    },
 
-    const tryArray = (key, aliases, mapper) => {
-      for (const a of aliases) {
-        const val = lower[a.toLowerCase().replace(/[_\s-]/g, '')];
-        if (Array.isArray(val) && val.length) {
-          out[key] = val.map(mapper);
-          report.imported.push(`${key} (${out[key].length}, fuzzy)`);
+    // ---------------------------------------------------------------- loose / unknown JSON
+    _mapLoose(raw, report) {
+      const norm = (k) => k.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const flat = {};
+      const used = new Set();
+      const put = (k, v, top) => { const n = norm(k); if (!(n in flat)) flat[n] = { v, key: top }; };
+      Object.keys(raw).forEach((k) => put(k, raw[k], k));
+      // one level of nesting for personal info containers (contact, personalInfo, profile, header ...)
+      Object.keys(raw).forEach((k) => {
+        if (isObj(raw[k]) && /personal|contact|profile|header|basic|about|info/i.test(k)) {
+          Object.keys(raw[k]).forEach((kk) => put(kk, raw[k][kk], k));
+        }
+      });
+      const find = (...aliases) => {
+        for (const a of aliases) {
+          const e = flat[norm(a)];
+          if (e && (typeof e.v === 'string' || typeof e.v === 'number') && String(e.v).trim()) { used.add(e.key); return String(e.v).trim(); }
+        }
+        return '';
+      };
+      const findList = (...aliases) => {
+        for (const a of aliases) {
+          const e = flat[norm(a)];
+          if (e && Array.isArray(e.v) && e.v.length) { used.add(e.key); return e.v; }
+        }
+        return [];
+      };
+      const p = {
+        fullName: find('fullname', 'name', 'candidatename'), jobTitle: find('jobtitle', 'title', 'headline', 'label', 'role', 'position'),
+        email: find('email', 'emailaddress', 'mail'), phone: find('phone', 'phonenumber', 'mobile', 'tel', 'contactnumber'),
+        location: find('location', 'address', 'city'), linkedin: find('linkedin', 'linkedinurl', 'linkedinprofile'),
+        portfolio: find('portfolio', 'website', 'url', 'homepage', 'github'), summary: find('summary', 'about', 'bio', 'objective', 'profile', 'aboutme')
+      };
+      const out = { personal: p };
+      if (Object.values(p).some(Boolean)) report.imported.push('personal details');
+
+      out.experience = findList('experience', 'workexperience', 'work', 'jobs', 'employment', 'workhistory').filter(isObj).map((w) => ({
+        company: asText(pick(w, 'company', 'employer', 'organization', 'name')), position: asText(pick(w, 'position', 'title', 'role', 'jobTitle')),
+        startDate: asText(pick(w, 'startDate', 'start', 'from')), endDate: asText(pick(w, 'endDate', 'end', 'to')),
+        description: descText(pick(w, 'description', 'summary', 'details', 'highlights', 'responsibilities', 'achievements'))
+      }));
+      out.education = findList('education', 'schools', 'academics', 'qualifications').filter(isObj).map((e) => ({
+        institution: asText(pick(e, 'institution', 'school', 'university', 'college', 'name')), degree: asText(pick(e, 'degree', 'studyType', 'qualification')),
+        field: asText(pick(e, 'field', 'area', 'major', 'fieldOfStudy')), startDate: asText(pick(e, 'startDate', 'start', 'from')),
+        endDate: asText(pick(e, 'endDate', 'end', 'to', 'year')), gpa: asText(pick(e, 'gpa', 'score', 'grade', 'cgpa'))
+      }));
+      out.skills = [];
+      findList('skills', 'technicalskills', 'expertise', 'competencies').forEach((s) => {
+        if (typeof s === 'string') s.split(/[,;|]/).forEach((n) => n.trim() && out.skills.push({ name: n.trim(), level: 80 }));
+        else if (isObj(s)) out.skills.push({ name: asText(pick(s, 'name', 'skill')), level: skillLevel(s.level) });
+      });
+      out.projects = findList('projects', 'sideprojects', 'portfolioprojects').filter(isObj).map((x) => ({
+        name: asText(pick(x, 'name', 'title')), tech: Array.isArray(pick(x, 'tech', 'technologies', 'stack')) ? pick(x, 'tech', 'technologies', 'stack').map(asText).join(', ') : asText(pick(x, 'tech', 'technologies', 'stack')),
+        description: descText(pick(x, 'description', 'summary', 'highlights')), link: asText(pick(x, 'link', 'url', 'repo'))
+      }));
+      out.certifications = findList('certifications', 'certificates', 'certs', 'licenses').map((c) => (typeof c === 'string' ? { name: c } : isObj(c) ? {
+        name: asText(pick(c, 'name', 'title')), issuer: asText(pick(c, 'issuer', 'authority', 'awarder')), date: asText(pick(c, 'date', 'issueDate', 'year'))
+      } : null)).filter(Boolean);
+      out.languages = findList('languages').map((l) => (typeof l === 'string' ? { name: l, proficiency: 'Fluent' } : isObj(l) ? {
+        name: asText(pick(l, 'name', 'language')), proficiency: asText(pick(l, 'proficiency', 'fluency', 'level')) || 'Fluent'
+      } : null)).filter(Boolean);
+      out.awards = findList('awards', 'honors', 'honours', 'achievements').map((a) => (typeof a === 'string' ? { title: a } : isObj(a) ? {
+        title: asText(pick(a, 'title', 'name')), issuer: asText(pick(a, 'issuer', 'awarder')), date: asText(pick(a, 'date', 'year')), description: asText(pick(a, 'description', 'summary'))
+      } : null)).filter(Boolean);
+      out.volunteer = []; out.publications = []; out.custom = [];
+      ['experience', 'education', 'skills', 'projects', 'certifications', 'languages', 'awards'].forEach((k) => {
+        out[k] = out[k].filter((e) => Object.values(e).some((v) => asText(v).trim()));
+        if (out[k].length) report.imported.push(k + ' (' + out[k].length + ')');
+      });
+      report.skipped = Object.keys(raw).filter((k) => !used.has(k));
+      return out;
+    },
+
+    // ================================================================ PDF
+    async importPdf(file) {
+      if (typeof root.pdfjsLib === 'undefined') {
+        try { await U.loadScript(PDFJS_SRC, PDFJS_INTEGRITY); } catch (e) { throw new Error('The PDF reader could not be loaded. Check your internet connection and try again.'); }
+        root.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
+      }
+      let pdf;
+      try { pdf = await root.pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise; }
+      catch (e) { throw new Error('This PDF could not be opened (' + (e && e.name === 'PasswordException' ? 'it is password protected' : 'it may be damaged') + ').'); }
+      const lines = [];
+      const pages = Math.min(pdf.numPages, this.MAX_PDF_PAGES);
+      for (let i = 1; i <= pages; i++) {
+        const page = await pdf.getPage(i);
+        const vp = page.getViewport({ scale: 1 });
+        const content = await page.getTextContent();
+        const items = content.items.filter((it) => it.str && it.transform).map((it) => ({
+          str: it.str, x: it.transform[4], y: it.transform[5], w: it.width || 0, h: Math.abs(it.transform[3]) || it.height || 10
+        }));
+        lines.push(...this.pageToLines(items, vp.width));
+      }
+      if (lines.filter((l) => l.text.length > 2).length < 4) {
+        throw new Error('No readable text was found. This looks like a scanned or image-only PDF, which cannot be imported.');
+      }
+      const result = this.parsePdfLines(lines);
+      result.report.pages = pages;
+      if (pdf.numPages > pages) result.report.warnings.push('Only the first ' + pages + ' pages were read.');
+      return result;
+    },
+
+    /** Turns positioned text fragments of one page into reading-order lines. Pure: easy to test. */
+    pageToLines(items, pageWidth) {
+      const cols = this._splitColumns(items, pageWidth);
+      const lines = [];
+      cols.forEach((col, i) => {
+        if (i) lines.push({ text: '\u0001', size: 0, x: null, colBreak: true });     // reading restarts at the top of the next column
+        lines.push(...this._groupLines(col));
+      });
+      return lines;
+    },
+
+    /** Rows of merged text segments (whitespace-only fragments are gaps, not text). */
+    _segments(items) {
+      const rows = [];
+      items.filter((it) => it.str.trim()).sort((a, b) => (b.y - a.y) || (a.x - b.x)).forEach((it) => {
+        const r = rows[rows.length - 1];
+        if (r && Math.abs(it.y - r.y) <= Math.max(1.5, 0.45 * Math.min(it.h, r.h))) r.items.push(it);
+        else rows.push({ y: it.y, h: it.h, items: [it] });
+      });
+      return rows.map((r) => {
+        const segs = [];
+        let cur = null;
+        r.items.sort((a, b) => a.x - b.x).forEach((it) => {
+          const h = Math.max(it.h, r.h);
+          if (cur && it.x - cur.x1 <= 0.9 * h) cur.x1 = Math.max(cur.x1, it.x + it.w);
+          else { cur = { x0: it.x, x1: it.x + it.w }; segs.push(cur); }
+        });
+        return { y: r.y, h: r.h, segs };
+      });
+    },
+
+    /** Detects a real sidebar layout: a vertical gutter that (almost) no text crosses and that has text on both sides of many rows. */
+    _splitColumns(items, W) {
+      if (items.length < 20 || !W) return [items];
+      const rows = this._segments(items);
+      if (rows.length < 8) return [items];
+      const bin = 2, n = Math.ceil(W / bin) + 2;
+      const cov = new Array(n).fill(0);
+      let segCount = 0;
+      rows.forEach((r) => r.segs.forEach((s) => {
+        segCount++;
+        for (let k = Math.max(0, Math.floor(s.x0 / bin)); k <= Math.min(n - 1, Math.floor(s.x1 / bin)); k++) cov[k]++;
+      }));
+      const tol = Math.max(1, Math.round(rows.length * 0.03));
+      const lo = Math.floor(0.15 * W / bin), hi = Math.floor(0.75 * W / bin);
+      let best = null, start = -1;
+      for (let k = lo; k <= hi + 1; k++) {
+        const low = k <= hi && cov[k] <= tol;
+        if (low && start < 0) start = k;
+        if (!low && start >= 0) { const len = k - start; if (len >= 6 && (!best || len > best.len)) best = { start, len }; start = -1; }
+      }
+      if (!best) return [items];
+      const gx = (best.start + best.len / 2) * bin;
+      let both = 0, crossing = 0;
+      rows.forEach((r) => {
+        const L = r.segs.some((s) => s.x1 <= gx), R = r.segs.some((s) => s.x0 >= gx);
+        if (L && R) both++;
+        r.segs.forEach((s) => { if (s.x0 < gx && s.x1 > gx) crossing++; });
+      });
+      if (both < Math.max(5, rows.length * 0.2) || crossing > segCount * 0.05) return [items];
+      const left = items.filter((it) => it.x + it.w / 2 < gx), right = items.filter((it) => it.x + it.w / 2 >= gx);
+      const maxH = (a) => a.reduce((m, it) => Math.max(m, it.str.trim() ? it.h : 0), 0);
+      return maxH(left) >= maxH(right) ? [left, right] : [right, left];
+    },
+
+    _groupLines(items) {
+      const sorted = items.slice().sort((a, b) => (b.y - a.y) || (a.x - b.x));
+      const rows = [];
+      sorted.forEach((it) => {
+        const row = rows[rows.length - 1];
+        if (row && Math.abs(it.y - row.y) <= Math.max(1.5, 0.45 * Math.min(it.h, row.h))) row.items.push(it);
+        else rows.push({ y: it.y, h: it.h, items: [it] });
+      });
+      return rows.map((row) => {
+        const its = row.items.sort((a, b) => a.x - b.x);
+        let text = '', prevEnd = null, prevH = 0;
+        its.forEach((it) => {
+          const h = Math.max(it.h, prevH) || 10;
+          if (!it.str.trim()) {                       // a wide space is how browsers encode a flex / table gap
+            if (it.w > 1.4 * h) text = text.replace(/[ \t]*$/, '') + '\t';
+            else if (text && !/[ \t]$/.test(text)) text += ' ';
+            prevEnd = it.x + it.w; prevH = it.h;
+            return;
+          }
+          if (prevEnd !== null && text) {
+            const gap = it.x - prevEnd;
+            const glued = /[ \t]$/.test(text) || /^\s/.test(it.str);
+            if (gap > 2.8 * h) text = text.replace(/[ \t]*$/, '') + '\t';
+            else if (gap > 0.17 * h && !glued) text += ' ';
+          }
+          text += it.str;
+          prevEnd = it.x + it.w; prevH = it.h;
+        });
+        const size = its.reduce((m, it) => Math.max(m, it.str.trim() ? it.h : 0), 0);
+        const first = its.find((it) => it.str.trim());
+        return { text: text.replace(/[ \u00a0]+/g, ' ').replace(/ ?\t[ \t]*/g, '\t').trim(), size, x: first ? first.x : its[0].x };
+      }).filter((l) => l.text);
+    },
+    // ---------------------------------------------------------------- PDF text -> resume
+    HEADINGS: [
+      ['contact', /^(contact( info(rmation)?| me| details)?|personal (details|information|info)|links?)$/],
+      ['summary', /^(summary|professional summary|executive summary|career summary|profile|professional profile|about( me)?|objective|career objective|personal statement)$/],
+      ['experience', /^((professional |work |relevant |employment |industry )?experience|employment( history)?|work history|career history|internships?|professional background)$/],
+      ['education', /^(education|educational (background|qualifications?)|academic( background| qualifications?)?|academics|qualifications|education (and|&) training)$/],
+      ['skills', /^((technical |key |core |professional |soft |hard )?skills|skills? (and|&) (tools|technologies|abilities)|core competencies|competencies|areas of expertise|expertise|technologies|tools (and|&) technologies|tech stack)$/],
+      ['projects', /^((personal |selected |academic |key |side |notable )?projects)$/],
+      ['certifications', /^((professional )?certifications?|certificates?|licen[sc]es?( (and|&) certifications?)?|certifications? (and|&) (licen[sc]es?|training)|courses|training)$/],
+      ['languages', /^(languages?|language skills)$/],
+      ['awards', /^(awards?( (and|&) (honou?rs|achievements?))?|honou?rs( (and|&) awards?)?|achievements?|accomplishments)$/],
+      ['volunteer', /^(volunteer(ing)?( experience| work)?|community (service|involvement)|extracurricular( activities)?)$/],
+      ['publications', /^(publications?|selected publications|papers|research( papers)?)$/],
+      ['interests', /^(interests|hobbies|hobbies (and|&) interests|interests (and|&) hobbies)$/],
+      ['ignore', /^(references?|declaration|personal (profile|data))$/]
+    ],
+
+    _loose(re) {
+      this._looseCache = this._looseCache || new Map();
+      if (!this._looseCache.has(re)) this._looseCache.set(re, new RegExp(re.source.replace(/ /g, '\\s*'), re.flags));
+      return this._looseCache.get(re);
+    },
+
+    headingKey(text) {
+      let t = text.replace(/\t/g, ' ').replace(/[:\u2013\u2014\-_|.]+$/g, '').trim().toLowerCase().replace(/\s+/g, ' ');
+      if (!t || t.length > 64) return null;
+      const parts = t.split(' ');
+      const spaced = parts.length >= 4 && parts.filter((p) => p.length === 1).length / parts.length >= 0.7;   // letter-spaced capitals
+      if (spaced) t = t.replace(/\s+/g, '');
+      else if (t.length > 40 || parts.length > 5) return null;
+      const h = this.HEADINGS.find(([, re]) => (spaced ? this._loose(re) : re).test(t));
+      return h ? h[0] : null;
+    },
+    _EMAIL: /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/,
+    _URL: /(?:https?:\/\/|www\.)[^\s|,;]+|(?:[a-z0-9-]+\.)+(?:com|in|io|dev|me|org|net|co|app|tech|design|ai|xyz)(?:\/[^\s|,;]*)?/i,
+    _LINKEDIN: /(?:https?:\/\/)?(?:[a-z]{2,3}\.)?linkedin\.com\/[^\s|,;]+/i,
+    _MON: '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)',
+    _JOBWORDS: /\b(engineer|developer|manager|analyst|designer|consultant|intern|internship|lead|director|officer|specialist|associate|assistant|executive|administrator|coordinator|architect|scientist|supervisor|head|guard|technician|teacher|professor|lecturer|nurse|accountant|programmer|tester|qa|sde|trainee|representative|advisor|agent|clerk|operator|president|founder|owner|freelancer|researcher|writer|editor|strategist|recruiter|generalist|principal|partner|fellow|apprentice|devops|sre|volunteer|mentor|member|secretary|treasurer)\b/i,
+    _INST: /\b(university|college|institute|school|academy|polytechnic|iit|nit|iiit|vidyalaya|campus)\b/i,
+    _DEGREE: /\b(bachelor|master|ph\.?d|doctorate|diploma|mba|b\.?\s?tech|m\.?\s?tech|b\.?\s?e|m\.?\s?e|b\.?\s?sc|m\.?\s?sc|b\.?\s?a|m\.?\s?a|b\.?\s?com|m\.?\s?com|bca|mca|bba|b\.?\s?s|m\.?\s?s|associate|high school|secondary|higher secondary|hsc|ssc|12th|10th)\b\.?/i,
+
+    _dateRe() {
+      const y = '(?:19[7-9]\\d|20\\d{2})';
+      const date = '(?:' + this._MON + '\\.?,?\\s+' + y + '|\\d{1,2}\\/' + y + '|' + y + '-\\d{2}|' + y + ')';
+      const now = '(?:present|current|now|till date|to date|ongoing|today)';
+      return new RegExp('(' + date + ')\\s*(?:-|\u2013|\u2014|to|until)\\s*(' + date + '|' + now + ')', 'i');
+    },
+
+    /** lines: array of strings or {text,size,x}. Returns {data, report}. */
+    parsePdfLines(input) {
+      const withBreaks = input.map((l) => (typeof l === 'string' ? { text: l, size: 0, x: null } : l))
+        .map((l) => Object.assign({}, l, { text: l.text.replace(/[ \u00a0]+/g, ' ').trim() })).filter((l) => l.text);
+      const lines = withBreaks.filter((l) => !l.colBreak);          // everything except the column markers
+      const flat = (s) => s.replace(/\t+/g, ' ');
+      const report = { source: 'pdf', format: 'PDF', imported: [], skipped: [], warnings: [] };
+      const out = {
+        personal: { fullName: '', jobTitle: '', email: '', phone: '', location: '', linkedin: '', portfolio: '', summary: '' },
+        experience: [], education: [], skills: [], projects: [], certifications: [], languages: [], awards: [], volunteer: [],
+        publications: [], custom: []
+      };
+
+      // ---- split into buckets
+      const top = [];
+      const buckets = {};
+      let cur = null;
+      let seenHeading = false;
+      const headless = [];                 // text that follows a column break before any heading
+      withBreaks.forEach((l) => {
+        if (l.colBreak) { cur = null; return; }
+        const key = this.headingKey(l.text);
+        if (key) { cur = key; seenHeading = true; buckets[key] = buckets[key] || []; return; }
+        if (!seenHeading) top.push(l); else if (cur) buckets[cur].push(l); else headless.push(l);
+      });
+      // header rows can hold several cells (name on the left, contact on the right): treat each cell as its own line
+      const splitCells = (arr) => [].concat(...arr.map((l) => (l.text.includes('\t')
+        ? l.text.split('\t').map((t) => t.trim()).filter(Boolean).map((t) => Object.assign({}, l, { text: t, x: null }))
+        : [l])));
+      const headTop = splitCells(seenHeading ? top : lines.slice(0, 8));
+
+      // ---- personal details
+      const personalLines = headTop.concat(buckets.contact || []);
+      this._parsePersonal(personalLines, out.personal, lines);
+      if (out.personal.fullName || out.personal.email) report.imported.push('name and contact details');
+
+      if (buckets.summary && buckets.summary.length) {
+        out.personal.summary = buckets.summary.map((l) => flat(l.text)).join(' ').trim();
+        report.imported.push('summary');
+      } else if (seenHeading) {
+        // many resumes print the summary under the header without a title: take the prose lines of the header block
+        const used = new Set([out.personal.fullName, out.personal.jobTitle, out.personal.location]);
+        const prose = headTop.concat(headless).filter((l) => !used.has(l.text) && !this._isContactLine(l.text) && l.text.split(/\s+/).length >= 6);
+        if (prose.length) { out.personal.summary = prose.map((l) => l.text).join(' ').trim(); report.imported.push('summary'); }
+      }
+
+      const take = (key, fn, label) => {
+        if (!buckets[key]) return;
+        out[key] = fn.call(this, buckets[key]);
+        if (out[key].length) report.imported.push(label + ' (' + out[key].length + ')');
+      };
+      take('experience', this._parseJobs, 'experience');
+      take('education', this._parseEducation, 'education');
+      take('skills', this._parseSkills, 'skills');
+      take('projects', this._parseProjects, 'projects');
+      take('certifications', this._parseCerts, 'certifications');
+      take('languages', this._parseLanguages, 'languages');
+      take('awards', this._parseAwards, 'awards');
+      if (buckets.volunteer) {
+        out.volunteer = this._parseJobs(buckets.volunteer).map((e) => ({
+          organization: e.company, role: e.position, startDate: e.startDate, endDate: e.endDate, description: e.description
+        }));
+        if (out.volunteer.length) report.imported.push('volunteer (' + out.volunteer.length + ')');
+      }
+      if (buckets.publications) {
+        out.publications = this._parseAwards(buckets.publications).map((a) => ({
+          title: a.title, publisher: a.issuer, date: a.date, link: '', description: a.description
+        }));
+        if (out.publications.length) report.imported.push('publications (' + out.publications.length + ')');
+      }
+      if (buckets.interests && buckets.interests.length) {
+        out.custom.push({ title: 'Interests', items: [{ heading: '', description: buckets.interests.map((l) => flat(l.text)).join(', ').replace(/[\u2022\u00b7\u25cf]\s*/g, '') }] });
+        report.imported.push('interests (as a custom section)');
+      }
+      if (buckets.ignore) report.skipped.push('references / declaration');
+      ['experience', 'education', 'skills'].forEach((k) => {
+        if (!out[k].length) report.warnings.push('No ' + k + ' section was detected. Add it by hand if your PDF has one.');
+      });
+      return { data: out, report };
+    },
+
+    _parsePersonal(topLines, p, allLines) {
+      const joined = allLines.map((l) => l.text.replace(/\t/g, ' ')).join('\n');
+      const em = joined.match(this._EMAIL);
+      if (em) p.email = em[0];
+      const li = joined.match(this._LINKEDIN);
+      if (li) p.linkedin = li[0].replace(/[).,]+$/, '');
+      // phone: first plausible number in the header block, else anywhere
+      const phoneIn = (txt) => {
+        const re = /(\+?\d[\d\s().-]{7,}\d)/g;
+        let m;
+        while ((m = re.exec(txt))) {
+          const digits = m[1].replace(/\D/g, '');
+          if (digits.length < 9 || digits.length > 15) continue;
+          if (/\b(19|20)\d{2}\s*[-\u2013\u2014]\s*(19|20)\d{2}\b/.test(m[1])) continue;
+          return m[1].trim();
+        }
+        return '';
+      };
+      p.phone = phoneIn(topLines.map((l) => l.text.replace(/\t/g, ' ')).join('\n')) || phoneIn(joined);
+
+      const isContactish = (t) => this._EMAIL.test(t) || this._LINKEDIN.test(t) || /https?:\/\/|www\./i.test(t) || phoneIn(t);
+      // website: first URL that is not LinkedIn / email domain
+      for (const l of topLines.concat(allLines.slice(0, 12))) {
+        for (const tok of l.text.split(/[\t|\u2022\u00b7,;]+|\s{2,}/)) {
+          const t = tok.trim();
+          if (!t || this._EMAIL.test(t) || this._LINKEDIN.test(t)) continue;
+          const m = t.match(/^(?:https?:\/\/|www\.)\S+$|^(?:[a-z0-9-]+\.)+(?:com|in|io|dev|me|org|net|co|app|tech|design|ai|xyz)(?:\/\S*)?$/i);
+          if (m) { p.portfolio = m[0].replace(/[).,]+$/, ''); break; }
+        }
+        if (p.portfolio) break;
+      }
+
+      // name / title
+      const cands = topLines.filter((l) => !isContactish(l.text) && l.text.length <= 70 && !this.headingKey(l.text)).slice(0, 8);
+      const nameLike = (t) => {
+        const w = t.replace(/\t/g, ' ').split(/\s+/);
+        return w.length >= 1 && w.length <= 5 && /^[\p{L}][\p{L}.'\u2019-]*$/u.test(w[0]) && w.every((x) => /^[\p{L}][\p{L}.'\u2019-]*$/u.test(x)) && !this._JOBWORDS.test(t);
+      };
+      const sized = cands.filter((l) => l.size > 0);
+      let nameLine = null;
+      if (sized.length) {
+        const maxS = Math.max(...sized.map((l) => l.size));
+        nameLine = sized.find((l) => l.size >= maxS - 0.5 && nameLike(l.text));
+      }
+      if (!nameLine) nameLine = cands.find((l) => nameLike(l.text)) || cands[0] || null;
+      if (nameLine) {
+        p.fullName = nameLine.text.replace(/\t/g, ' ');
+        const after = cands.slice(cands.indexOf(nameLine) + 1);
+        const t = after.find((l) => l.text.split(/\s+/).length <= 9 && !/\d{3}/.test(l.text) && !/^[\p{L} .'-]+,\s*[\p{L} .'-]+$/u.test(l.text));
+        if (t) p.jobTitle = t.text.replace(/\t/g, ' ');
+      }
+
+      // location: "City, Country" token from a contact-like line or a short line right under the name/title
+      const placeRe = /^[\p{L}][\p{L} .'-]{1,30}(?:,\s*[\p{L}][\p{L} .'-]{1,30}){1,2}(?:\s*[-\u2013]?\s*\d{5,6})?$/u;
+      const plainPlace = /^[\p{L}][\p{L} .'-]{2,25}$/u;
+      const header = topLines.slice(0, 10);
+      for (const l of header) {
+        if (l === nameLine || l.text === p.jobTitle) continue;
+        const toks = l.text.split(/\t+|\s\|\s|\s[\u2022\u00b7\u2014]\s|\s{3,}/).map((x) => x.replace(/^[|\u2022\u00b7\s]+|[|\u2022\u00b7\s]+$/g, '')).filter(Boolean);
+        const hit = toks.find((tok) => !isContactish(tok) && !this._JOBWORDS.test(tok) && (placeRe.test(tok) || (isContactish(l.text) && plainPlace.test(tok) && tok !== p.fullName)));
+        if (hit) { p.location = hit; break; }
+      }
+      if (!p.location) {
+        // "email  phone  City, Country  linkedin  site" joined by single spaces: remove the known tokens, see what is left
+        const siteTok = /^(?:[a-z0-9-]+\.)+(?:com|in|io|dev|me|org|net|co|app|tech|design|ai|xyz)(?:\/\S*)?$/i;
+        for (const l of header) {
+          if (l === nameLine || l.text === p.jobTitle) continue;
+          const rest = l.text.replace(this._EMAIL, ' ').replace(this._LINKEDIN, ' ').replace(/(https?:\/\/|www\.)\S+/gi, ' ')
+            .replace(/(\+?\d[\d\s().-]{7,}\d)/g, ' ').split(/\s+/).filter((tok) => tok && !siteTok.test(tok)).join(' ').trim();
+          if (rest && rest !== l.text.trim() && placeRe.test(rest)) { p.location = rest; break; }
+        }
+      }
+    },
+
+    _isContactLine(t) {
+      return this._EMAIL.test(t) || this._LINKEDIN.test(t) || /https?:\/\/|www\./i.test(t) || /(\+?\d[\d\s().-]{7,}\d)/.test(t);
+    },
+
+    _isBullet(t) { return /^[\u2022\u00b7\u25cf\u25aa\u25a0\u25e6\u25b8\u25ba\u2023\-\u2013*]\s*\S/.test(t); },
+    _unbullet(t) { return t.replace(/^[\u2022\u00b7\u25cf\u25aa\u25a0\u25e6\u25b8\u25ba\u2023\-\u2013*]\s*/, '').trim(); },
+
+    _parseJobs(lines) {
+      const dateRe = this._dateRe();
+      const jobs = [];
+      let job = null;
+      const flat = (s) => s.replace(/\t+/g, ' ').trim();
+      const mkJob = () => ({ company: '', position: '', startDate: '', endDate: '', description: '', _desc: [], _bullets: 0 });
+      const closeJob = () => {
+        if (!job) return;
+        job.description = job._desc.map((d) => (d.bullet ? '\u2022 ' : '') + d.text).join('\n');
+        if (job.company || job.position || job.description) jobs.push(job);
+        job = null;
+      };
+      const fillHeader = (text) => {
+        const t = flat(text).replace(/^[|,\-\u2013\u2014\s]+|[|,\-\u2013\u2014\s]+$/g, '');
+        if (!t) return;
+        // "Software Engineer at Acme" / "Software Engineer, Acme" / "Acme | Pune"
+        const parts = t.split(/\s+(?:at|@)\s+|\s+[|\u2013\u2014]\s+|\s+-\s+|,\s+/).map((x) => x.trim()).filter(Boolean);
+        parts.forEach((part) => {
+          const isTitle = this._JOBWORDS.test(part);
+          if (isTitle && !job.position) job.position = part;
+          else if (!job.company) job.company = part;
+          else if (!job.position && isTitle) job.position = part;
+        });
+      };
+
+      const items = lines.map((l) => ({ text: l.text, x: l.x }));
+      const baseX = items.reduce((m, l) => (l.x == null ? m : Math.min(m, l.x)), Infinity);
+      for (let i = 0; i < items.length; i++) {
+        const text = items[i].text;
+        const range = text.match(dateRe);
+        const bullet = this._isBullet(text);
+        const indented = items[i].x != null && isFinite(baseX) && items[i].x > baseX + 6;
+
+        if (range && !bullet) {
+          const rest = flat(text.replace(range[0], ' '));
+          const fresh = !job || job._desc.length > 0 || (job.startDate && job.startDate !== '');
+          if (fresh) {
+            // pull trailing un-bulleted header lines of the previous job into this one (title above the date line)
+            const carry = [];
+            if (job) {
+              while (job._desc.length && !job._desc[job._desc.length - 1].bullet && job._desc[job._desc.length - 1].text.length < 70 &&
+                     carry.length < 2 && !/[.!?;]$/.test(job._desc[job._desc.length - 1].text) && job._bullets > 0) {
+                carry.unshift(job._desc.pop().text);
+              }
+            }
+            closeJob();
+            job = mkJob();
+            carry.forEach(fillHeader);
+          }
+          job.startDate = flat(range[1]);
+          job.endDate = flat(range[2]).replace(/^(present|current|now|ongoing|today|till date|to date)$/i, 'Present');
+          fillHeader(rest);
+          continue;
+        }
+        if (bullet) {
+          if (!job) job = mkJob();
+          job._desc.push({ text: this._unbullet(text), bullet: true });
+          job._bullets++;
+          continue;
+        }
+        // plain text line
+        if (!job) { job = mkJob(); fillHeader(text); continue; }
+        const headerOpen = job._desc.length === 0 && (!job.company || !job.position) && text.length <= 90 && !/[.!?]$/.test(text);
+        if (headerOpen) { fillHeader(text); continue; }
+        const last = job._desc[job._desc.length - 1];
+        const wraps = last && (indented || (last.text.length > 55 && !/[.!?:;]$/.test(last.text)) || /^[a-z(]/.test(text));
+        if (last && wraps) last.text += ' ' + flat(text);
+        else job._desc.push({ text: flat(text), bullet: false });
+      }
+      closeJob();
+      jobs.forEach((j) => { delete j._desc; delete j._bullets; });
+      return jobs.map((j) => Object.assign({ id: U.uid() }, j));
+    },
+
+    _parseEducation(lines) {
+      const out = [];
+      let cur = null;
+      const yearRe = /\b(?:19[7-9]\d|20\d{2})\b/g;
+      const flat = (s) => s.replace(/\t+/g, ' ').trim();
+      const push = () => { if (cur && (cur.institution || cur.degree)) out.push(cur); cur = null; };
+      const mk = () => ({ id: U.uid(), institution: '', degree: '', field: '', startDate: '', endDate: '', gpa: '' });
+      lines.forEach((l) => {
+        let t = flat(l.text);
+        if (!t) return;
+        if (this._isBullet(t)) t = this._unbullet(t);
+        const gpa = t.match(/\b(?:c?gpa|grade|percentage|score)\s*[:\-]?\s*([\d.]+\s*(?:\/\s*[\d.]+|%)?)/i);
+        const years = t.match(yearRe) || [];
+        const hasInst = this._INST.test(t), hasDeg = this._DEGREE.test(t);
+        if (gpa && !hasInst && !hasDeg) { if (cur) cur.gpa = gpa[1].replace(/\s+/g, ''); return; }
+        if ((hasInst && cur && cur.institution) || (hasDeg && cur && cur.degree)) push();
+        if (!cur) cur = mk();
+        if (years.length) {
+          if (years.length >= 2) { cur.startDate = years[0]; cur.endDate = years[1]; }
+          else if (!cur.endDate) cur.endDate = years[0];
+          if (/\b(present|current|ongoing)\b/i.test(t) && years.length === 1) { cur.startDate = years[0]; cur.endDate = 'Present'; }
+        }
+        let body = t.replace(yearRe, ' ').replace(/\b(present|current|ongoing)\b/gi, ' ').replace(gpa ? gpa[0] : /$^/, ' ')
+          .replace(/[()|]|\s[-\u2013\u2014]\s*$/g, ' ').replace(/\s+/g, ' ').trim().replace(/^[-\u2013\u2014,\s]+|[-\u2013\u2014,\s]+$/g, '');
+        if (gpa && !cur.gpa) cur.gpa = gpa[1].replace(/\s+/g, '');
+        if (!body) return;
+        const parts = body.split(/\s*,\s*|\s+[|\u2013\u2014]\s+|\s+at\s+/).map((x) => x.trim()).filter(Boolean);
+        parts.forEach((part) => {
+          if (this._INST.test(part) && !cur.institution) cur.institution = part;
+          else if (this._DEGREE.test(part) && !cur.degree) {
+            const m = part.match(/^(.*?)\s+in\s+(.+)$/i);          // "Bachelor of Engineering in Computer Science"
+            if (m && this._DEGREE.test(m[1])) { cur.degree = m[1].trim(); if (!cur.field) cur.field = m[2].trim(); }
+            else cur.degree = part;
+          } else if (!cur.institution && !hasDeg) cur.institution = part;
+          else if (!cur.field && part.length < 60) cur.field = part;
+        });
+      });
+      push();
+      return out;
+    },
+
+    _parseSkills(lines) {
+      const seen = new Set();
+      const out = [];
+      lines.forEach((l) => {
+        let t = l.text.replace(/\t+/g, ', ');
+        const colon = t.match(/^([^:]{2,28}):\s*(.+)$/);
+        if (colon) t = colon[2];
+        t.replace(/[\u2022\u00b7\u25cf\u25aa\u25a0\u25e6\u25b8]/g, ',').split(/[,;|]|\s{2,}/).forEach((raw) => {
+          const n = raw.replace(/^[-\u2013*\s]+|[\s.]+$/g, '').trim();
+          if (n.length < 2 || n.length > 40 || seen.has(n.toLowerCase())) return;
+          seen.add(n.toLowerCase());
+          out.push({ id: U.uid(), name: n, level: 80 });
+        });
+      });
+      return out.slice(0, 40);
+    },
+
+    _parseProjects(lines) {
+      const out = [];
+      let cur = null;
+      lines.forEach((l) => {
+        const t = l.text.replace(/\t+/g, ' ').trim();
+        const tech = t.match(/^(?:tech(?:nologies)?|stack|tools|built with)\s*[:\-]\s*(.+)$/i);
+        if (tech) { if (!cur) cur = { id: U.uid(), name: '', tech: '', description: '', link: '' }; cur.tech = tech[1]; return; }
+        const url = t.match(/^(?:link|url|github|demo)\s*[:\-]\s*(\S+)$/i) || (/^(https?:\/\/|www\.)\S+$/i.test(t) ? [t, t] : null);
+        if (url && cur) { cur.link = url[1]; return; }
+        if (this._isBullet(t)) {
+          if (!cur) cur = { id: U.uid(), name: '', tech: '', description: '', link: '' };
+          cur.description += (cur.description ? '\n' : '') + '\u2022 ' + this._unbullet(t);
           return;
         }
-      }
-    };
-
-    tryArray('experience', ['experience', 'workExperience', 'work', 'jobs', 'employment'],
-      (w) => ({
-        id: this._genId(),
-        company: w.company || w.employer || w.name || w.organization || '',
-        position: w.position || w.title || w.role || w.jobTitle || '',
-        startDate: w.startDate || w.start || w.from || '',
-        endDate: w.endDate || w.end || w.to || '',
-        description: w.description || w.summary || w.details || this._arrayToText(w.highlights) || ''
-      })
-    );
-
-    tryArray('education', ['education', 'schools', 'academics'],
-      (e) => ({
-        id: this._genId(),
-        institution: e.institution || e.school || e.university || e.college || e.name || '',
-        degree: e.degree || e.studyType || e.qualification || '',
-        field: e.field || e.area || e.major || e.fieldOfStudy || '',
-        startDate: e.startDate || e.start || e.from || '',
-        endDate: e.endDate || e.end || e.to || '',
-        gpa: e.gpa || e.score || e.grade || ''
-      })
-    );
-
-    tryArray('skills', ['skills', 'technicalSkills', 'expertise'],
-      (s) => typeof s === 'string'
-        ? { id: this._genId(), name: s, level: 70 }
-        : { id: this._genId(), name: s.name || s.skill || '', level: this._skillLevelFromString(s.level) }
-    );
-
-    tryArray('projects', ['projects', 'portfolio', 'sideProjects'],
-      (p) => ({
-        id: this._genId(),
-        name: p.name || p.title || '',
-        tech: Array.isArray(p.tech) ? p.tech.join(', ') : (p.tech || p.technologies || p.stack || ''),
-        description: p.description || p.summary || '',
-        link: p.link || p.url || ''
-      })
-    );
-
-    tryArray('certifications', ['certifications', 'certificates', 'certs'],
-      (c) => ({
-        id: this._genId(),
-        name: c.name || c.title || '',
-        issuer: c.issuer || c.authority || c.awarder || '',
-        date: c.date || c.issueDate || ''
-      })
-    );
-
-    tryArray('languages', ['languages'],
-      (l) => typeof l === 'string'
-        ? { id: this._genId(), name: l, proficiency: 'Fluent' }
-        : { id: this._genId(), name: l.name || l.language || '', proficiency: l.proficiency || l.fluency || 'Fluent' }
-    );
-  },
-
-  _combineDescription(summary, highlights) {
-    const parts = [];
-    if (summary) parts.push(summary);
-    if (Array.isArray(highlights)) highlights.forEach(h => parts.push('• ' + h));
-    return parts.join('\n');
-  },
-
-  _arrayToText(arr) {
-    return Array.isArray(arr) ? arr.map(x => '• ' + x).join('\n') : '';
-  },
-
-  _skillLevelFromString(level) {
-    if (typeof level === 'number') return Math.min(100, Math.max(10, level));
-    const s = String(level || '').toLowerCase();
-    if (s.includes('expert') || s.includes('master')) return 95;
-    if (s.includes('advanced') || s.includes('senior')) return 80;
-    if (s.includes('intermediate') || s.includes('mid')) return 60;
-    if (s.includes('beginner') || s.includes('basic') || s.includes('junior')) return 35;
-    if (s.includes('novice')) return 20;
-    return 70;
-  },
-
-  _genId() { return Date.now() + Math.floor(Math.random() * 10000); },
-
-  // ---------------- PDF Import ----------------
-  async _importPdf(file) {
-    if (typeof pdfjsLib === 'undefined') {
-      throw new Error('PDF library failed to load. Please check your internet connection and try again.');
-    }
-    const arrayBuffer = await file.arrayBuffer();
-    const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-
-    // Extract text line by line across all pages
-    const lines = [];
-    for (let i = 1; i <= pdf.numPages; i++) {
-      const page = await pdf.getPage(i);
-      const content = await page.getTextContent();
-      // Group items by their vertical position to form lines
-      const lineMap = new Map();
-      content.items.forEach(item => {
-        if (!item.str || !item.transform) return;
-        const y = Math.round(item.transform[5]);
-        if (!lineMap.has(y)) lineMap.set(y, []);
-        lineMap.get(y).push({ x: item.transform[4], text: item.str });
-      });
-      // Sort top-to-bottom (higher y = higher on page in PDF coords)
-      const sortedYs = Array.from(lineMap.keys()).sort((a, b) => b - a);
-      sortedYs.forEach(y => {
-        const parts = lineMap.get(y).sort((a, b) => a.x - b.x);
-        const line = parts.map(p => p.text).join(' ').replace(/\s+/g, ' ').trim();
-        if (line) lines.push(line);
-      });
-    }
-
-    const out = this._parsePdfLines(lines);
-    return { data: out, report: { source: 'pdf', imported: out._imported || [], skipped: [], rawLines: lines.length } };
-  },
-
-  _parsePdfLines(lines) {
-    const out = this._emptyShape();
-    const imported = [];
-    const text = lines.join('\n');
-
-    // --- Contact info via regex across entire text ---
-    const emailMatch = text.match(/[\w.+-]+@[\w-]+\.[\w.-]+/);
-    if (emailMatch) { out.personal.email = emailMatch[0]; }
-
-    const phoneMatch = text.match(/(\+?\d{1,3}[\s-]?)?\(?\d{2,4}\)?[\s-]?\d{3,4}[\s-]?\d{3,5}/);
-    if (phoneMatch) { out.personal.phone = phoneMatch[0].trim(); }
-
-    const linkedinMatch = text.match(/(https?:\/\/)?(www\.)?linkedin\.com\/[\w\-/?=&]+/i);
-    if (linkedinMatch) { out.personal.linkedin = linkedinMatch[0]; }
-
-    const urlMatch = text.match(/https?:\/\/(?!.*linkedin)[^\s]+/i);
-    if (urlMatch) { out.personal.portfolio = urlMatch[0]; }
-
-    // --- Name + Job Title from first few lines ---
-    // Heuristic: first non-empty line that isn't an email/phone/URL is likely the name
-    for (let i = 0; i < Math.min(lines.length, 5); i++) {
-      const line = lines[i].trim();
-      if (!line) continue;
-      if (/@|https?:\/\/|^\+?\d/.test(line)) continue;
-      if (line.length > 80) continue;
-      if (!out.personal.fullName) {
-        out.personal.fullName = line;
-      } else if (!out.personal.jobTitle && line.length < 60) {
-        out.personal.jobTitle = line;
-        break;
-      }
-    }
-
-    // --- Section splitting ---
-    const sectionHeaders = {
-      summary:        /^(summary|professional\s+summary|profile|objective|about)\s*:?$/i,
-      experience:     /^(experience|work\s+experience|professional\s+experience|employment|work\s+history)\s*:?$/i,
-      education:      /^(education|academic|qualifications)\s*:?$/i,
-      skills:         /^(skills|technical\s+skills|core\s+competencies|expertise)\s*:?$/i,
-      projects:       /^(projects|personal\s+projects|selected\s+projects|portfolio)\s*:?$/i,
-      certifications: /^(certifications?|certificates?|licenses?)\s*:?$/i,
-      languages:      /^languages?\s*:?$/i,
-      awards:         /^(awards?|honors?|achievements?)\s*:?$/i,
-      volunteer:      /^(volunteer(ing)?|community\s+service)\s*:?$/i,
-      publications:   /^(publications?|papers?|research)\s*:?$/i
-    };
-
-    const buckets = {};
-    let current = null;
-    lines.forEach(line => {
-      const trimmed = line.trim();
-      let matched = false;
-      for (const [name, regex] of Object.entries(sectionHeaders)) {
-        if (regex.test(trimmed)) {
-          current = name;
-          buckets[name] = buckets[name] || [];
-          matched = true;
-          break;
+        const looksTitle = t.length <= 70 && !/[.!?]$/.test(t);
+        if (looksTitle && (!cur || cur.description)) {
+          if (cur) out.push(cur);
+          cur = { id: U.uid(), name: t.replace(/\s*[|\u2013\u2014-]\s*.*$/, '').trim() || t, tech: '', description: '', link: '' };
+          const rest = t.match(/\s[|\u2013\u2014-]\s(.+)$/);
+          if (rest && rest[1].length < 60) cur.tech = rest[1];
+        } else if (cur) {
+          cur.description += (cur.description ? ' ' : '') + t;
         }
-      }
-      if (!matched && current) {
-        buckets[current].push(trimmed);
-      }
-    });
-
-    // --- Summary ---
-    if (buckets.summary && buckets.summary.length) {
-      out.personal.summary = buckets.summary.join(' ').trim();
-      imported.push('summary');
-    }
-
-    // --- Location from summary/top lines if not found ---
-    const locMatch = text.match(/\b([A-Z][a-z]+(?:\s[A-Z][a-z]+)?),\s*(?:[A-Z][a-z]+|[A-Z]{2,3})\b/);
-    if (locMatch) { out.personal.location = locMatch[0]; }
-
-    // --- Experience (group by bullets / date patterns) ---
-    if (buckets.experience) {
-      out.experience = this._chunkExperience(buckets.experience);
-      if (out.experience.length) imported.push(`experience (${out.experience.length})`);
-    }
-
-    // --- Education ---
-    if (buckets.education) {
-      out.education = this._chunkEducation(buckets.education);
-      if (out.education.length) imported.push(`education (${out.education.length})`);
-    }
-
-    // --- Skills ---
-    if (buckets.skills) {
-      const raw = buckets.skills.join(' ').replace(/[•·●○▪]/g, ',');
-      const items = raw.split(/[,;|]|\s-\s/).map(s => s.trim()).filter(s => s.length > 1 && s.length < 40);
-      out.skills = items.slice(0, 30).map(name => ({ id: this._genId(), name, level: 70 }));
-      if (out.skills.length) imported.push(`skills (${out.skills.length})`);
-    }
-
-    // --- Projects ---
-    if (buckets.projects) {
-      out.projects = this._chunkSimple(buckets.projects).map(chunk => ({
-        id: this._genId(),
-        name: chunk.title || '',
-        tech: '',
-        description: chunk.body || '',
-        link: ''
-      }));
-      if (out.projects.length) imported.push(`projects (${out.projects.length})`);
-    }
-
-    // --- Certifications ---
-    if (buckets.certifications) {
-      out.certifications = buckets.certifications
-        .filter(l => l.length > 3)
-        .map(l => {
-          const dateMatch = l.match(/\b(19|20)\d{2}\b/);
-          const date = dateMatch ? dateMatch[0] : '';
-          const clean = l.replace(/\b(19|20)\d{2}\b/, '').trim();
-          const parts = clean.split(/\s[-–—]\s|\s*\|\s*/);
-          return {
-            id: this._genId(),
-            name: parts[0] || clean,
-            issuer: parts[1] || '',
-            date
-          };
-        });
-      if (out.certifications.length) imported.push(`certifications (${out.certifications.length})`);
-    }
-
-    // --- Languages ---
-    if (buckets.languages) {
-      const raw = buckets.languages.join(' ').replace(/[•·●○▪]/g, ',');
-      const items = raw.split(/[,;|]/).map(s => s.trim()).filter(Boolean);
-      out.languages = items.map(item => {
-        const parts = item.split(/\s*[-–:(]\s*/);
-        return {
-          id: this._genId(),
-          name: parts[0] || item,
-          proficiency: (parts[1] || 'Fluent').replace(/\)$/, '').trim()
-        };
       });
-      if (out.languages.length) imported.push(`languages (${out.languages.length})`);
-    }
+      if (cur) out.push(cur);
+      return out.filter((p) => p.name || p.description);
+    },
 
-    // --- Awards ---
-    if (buckets.awards) {
-      out.awards = this._chunkSimple(buckets.awards).map(c => ({
-        id: this._genId(),
-        title: c.title, issuer: '', date: c.date || '', description: c.body || ''
-      }));
-      if (out.awards.length) imported.push(`awards (${out.awards.length})`);
-    }
+    _parseCerts(lines) {
+      return lines.map((l) => l.text.replace(/\t+/g, ' ').trim()).filter((t) => t.length > 3).map((t) => {
+        const clean = this._isBullet(t) ? this._unbullet(t) : t;
+        const y = clean.match(/\b(?:19[7-9]\d|20\d{2})\b/);
+        const body = clean.replace(/\(?\b(?:19[7-9]\d|20\d{2})\b\)?/, '').replace(/\s*[,|\u2013\u2014-]\s*$/, '').trim();
+        const parts = body.split(/\s+[|\u2013\u2014]\s+|\s+-\s+|,\s+(?=[A-Z])/);
+        return { id: U.uid(), name: (parts[0] || body).trim(), issuer: (parts[1] || '').trim(), date: y ? y[0] : '' };
+      }).filter((c) => c.name);
+    },
 
-    // --- Volunteer ---
-    if (buckets.volunteer) {
-      out.volunteer = this._chunkExperience(buckets.volunteer).map(e => ({
-        id: this._genId(),
-        organization: e.company, role: e.position,
-        startDate: e.startDate, endDate: e.endDate, description: e.description
-      }));
-      if (out.volunteer.length) imported.push(`volunteer (${out.volunteer.length})`);
-    }
+    _parseLanguages(lines) {
+      const out = [];
+      const raw = lines.map((l) => l.text.replace(/\t+/g, ', ')).join(', ').replace(/[\u2022\u00b7\u25cf]/g, ',');
+      raw.split(/,(?![^(]*\))|;|\|/).forEach((item) => {
+        const t = item.trim();
+        if (!t) return;
+        const m = t.match(/^([\p{L} .'-]+?)\s*(?:[-\u2013:(]\s*([\p{L} /]+?)\)?)?$/u);
+        if (m && m[1].length < 30) out.push({ id: U.uid(), name: m[1].trim(), proficiency: (m[2] || 'Fluent').trim() });
+      });
+      return out.slice(0, 12);
+    },
 
-    // --- Publications ---
-    if (buckets.publications) {
-      out.publications = this._chunkSimple(buckets.publications).map(c => ({
-        id: this._genId(),
-        title: c.title, publisher: '', date: c.date || '', link: '', description: c.body || ''
-      }));
-      if (out.publications.length) imported.push(`publications (${out.publications.length})`);
-    }
-
-    out._imported = imported;
-    return out;
-  },
-
-  // Groups lines into experience blocks based on date patterns at line boundaries
-  _chunkExperience(lines) {
-    const blocks = [];
-    let current = null;
-    const datePattern = /((Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{4}|\d{2}\/\d{4}|\d{4})\s*[-–—to]+\s*((Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{4}|\d{2}\/\d{4}|\d{4}|Present|Current)/i;
-
-    lines.forEach(line => {
-      if (!line) return;
-      const dateMatch = line.match(datePattern);
-      const looksLikeHeader = dateMatch || (line.length < 100 && /^[A-Z]/.test(line) && !line.startsWith('•') && !line.startsWith('-'));
-
-      if (dateMatch && current) {
-        // Date on its own line — attach to current
-        current.startDate = dateMatch[1] || '';
-        current.endDate = dateMatch[3] || '';
-      } else if (looksLikeHeader && !current) {
-        current = { id: this._genId(), company: line, position: '', startDate: '', endDate: '', description: '' };
-        if (dateMatch) {
-          current.company = line.replace(datePattern, '').replace(/\s*[|,]\s*$/, '').trim();
-          current.startDate = dateMatch[1] || '';
-          current.endDate = dateMatch[3] || '';
-        }
-      } else if (/^[•\-\*]/.test(line) && current) {
-        current.description += (current.description ? '\n' : '') + '• ' + line.replace(/^[•\-\*]\s*/, '');
-      } else if (current) {
-        if (!current.position && line.length < 80 && !/^[•\-\*]/.test(line)) {
-          current.position = line;
+    _parseAwards(lines) {
+      const out = [];
+      let cur = null;
+      lines.forEach((l) => {
+        const t = l.text.replace(/\t+/g, ' ').trim();
+        if (!t) return;
+        const bullet = this._isBullet(t);
+        const body = bullet ? this._unbullet(t) : t;
+        const y = body.match(/\b(?:19[7-9]\d|20\d{2})\b/);
+        const isTitle = body.length <= 90 && (!cur || cur.description) && !/[.!?]$/.test(body);
+        if (bullet || !isTitle) {
+          if (!cur) cur = { id: U.uid(), title: body, issuer: '', date: y ? y[0] : '', description: '' };
+          else cur.description += (cur.description ? ' ' : '') + body;
         } else {
-          current.description += (current.description ? '\n' : '') + line;
+          if (cur) out.push(cur);
+          const parts = body.replace(/\(?\b(?:19[7-9]\d|20\d{2})\b\)?/, '').split(/\s+[|\u2013\u2014]\s+|\s+-\s+/);
+          cur = { id: U.uid(), title: (parts[0] || body).trim(), issuer: (parts[1] || '').trim(), date: y ? y[0] : '', description: '' };
         }
-      } else if (looksLikeHeader) {
-        current = { id: this._genId(), company: line, position: '', startDate: '', endDate: '', description: '' };
-      }
+      });
+      if (cur) out.push(cur);
+      return out.filter((a) => a.title);
+    }
+  };
 
-      // Start new block when we see a date-ending line after we've got description
-      if (current && current.description && dateMatch && current.startDate) {
-        blocks.push(current);
-        current = null;
-      }
-    });
-    if (current) blocks.push(current);
-    return blocks;
-  },
-
-  _chunkEducation(lines) {
-    const blocks = [];
-    let current = null;
-    lines.forEach(line => {
-      if (!line) return;
-      const dateMatch = line.match(/\b(19|20)\d{2}\b.*?\b(19|20)\d{2}\b|\b(19|20)\d{2}\s*[-–—to]+\s*(Present|Current|(19|20)\d{2})/i);
-      const isInstitutionLine = /university|college|institute|school/i.test(line);
-
-      if (isInstitutionLine) {
-        if (current) blocks.push(current);
-        current = { id: this._genId(), institution: line.replace(/\b(19|20)\d{2}\b[-–—\s]*(Present|Current|(19|20)\d{2})?/gi, '').trim(),
-                    degree: '', field: '', startDate: '', endDate: '', gpa: '' };
-        if (dateMatch) {
-          const yrs = line.match(/\b(19|20)\d{2}\b/g) || [];
-          current.startDate = yrs[0] || '';
-          current.endDate = yrs[1] || '';
-        }
-      } else if (current) {
-        if (!current.degree && /bachelor|master|phd|b\.?[as]\.?|m\.?[as]\.?|b\.?tech|m\.?tech|mba|diploma/i.test(line)) {
-          current.degree = line.replace(/\b(19|20)\d{2}\b.*/gi, '').trim();
-          const yrs = line.match(/\b(19|20)\d{2}\b/g) || [];
-          if (yrs[0] && !current.startDate) current.startDate = yrs[0];
-          if (yrs[1] && !current.endDate) current.endDate = yrs[1];
-        } else if (/gpa|cgpa|grade/i.test(line)) {
-          const g = line.match(/[\d.]+\s*\/\s*[\d.]+|[\d.]+/);
-          if (g) current.gpa = g[0];
-        } else if (!current.field && line.length < 60) {
-          current.field = line;
-        }
-      }
-    });
-    if (current) blocks.push(current);
-    return blocks;
-  },
-
-  _chunkSimple(lines) {
-    const chunks = [];
-    let current = null;
-    lines.forEach(line => {
-      if (!line) return;
-      const dateMatch = line.match(/\b(19|20)\d{2}\b/);
-      const isTitle = line.length < 80 && !/^[•\-\*]/.test(line) && /^[A-Z]/.test(line);
-      if (isTitle && (!current || current.body)) {
-        if (current) chunks.push(current);
-        current = { title: line.replace(/\b(19|20)\d{2}\b.*/g, '').trim(), body: '', date: dateMatch ? dateMatch[0] : '' };
-      } else if (current) {
-        current.body += (current.body ? '\n' : '') + line.replace(/^[•\-\*]\s*/, '• ');
-      } else {
-        current = { title: line, body: '', date: '' };
-      }
-    });
-    if (current) chunks.push(current);
-    return chunks;
-  }
-};
+  root.Importer = Importer;
+  if (typeof module !== 'undefined' && module.exports) module.exports = Importer;
+})(typeof window !== 'undefined' ? window : globalThis);

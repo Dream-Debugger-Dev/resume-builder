@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Page not found | ResumeForge</title>
+  <meta name="robots" content="noindex">
+  <base href="/resume-builder/">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%236C63FF'/><text x='50' y='68' font-size='55' font-family='Arial' font-weight='bold' fill='white' text-anchor='middle'>R</text></svg>">
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('theme');
+        if (t !== 'dark' && t !== 'light') t = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        document.documentElement.setAttribute('data-theme', t);
+      } catch (e) { document.documentElement.setAttribute('data-theme', 'light'); }
+    })();
+  </script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Poppins:wght@800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/landing.css?v=3.0.0">
+</head>
+<body>
+  <main class="notfound">
+    <div>
+      <h1>404</h1>
+      <p style="font-size:1.2rem;font-weight:600;margin:8px 0 4px">This page does not exist.</p>
+      <p style="color:var(--muted);margin:0 0 24px">The link may be old or mistyped. Your resume is safe in your browser.</p>
+      <a href="./" class="btn btn-secondary">Go to the home page</a>
+      <a href="builder.html" class="btn btn-primary" style="margin-left:8px">Open the builder</a>
+    </div>
+  </main>
+</body>
+</html>

@@ -4,23 +4,35 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Resume Builder - Create Your Professional Resume | ResumeForge</title>
-  <meta name="description" content="Build your professional resume for free with our easy-to-use builder. ATS-friendly templates, live preview, PDF and Word download.">
-  <meta name="keywords" content="free resume builder, ats resume builder, resume pdf download free, online resume maker">
+  <meta name="description" content="Build a professional resume for free. 6 ATS-friendly templates, live A4/Letter preview, resume checker, job-description keyword match, PDF and Word download. No sign-up.">
+  <meta name="keywords" content="free resume builder, ats resume builder, resume pdf download free, online resume maker, resume checker, resume keyword match">
   <meta name="robots" content="index, follow">
+  <meta name="theme-color" content="#5B52F0">
   <link rel="canonical" href="https://dream-debugger-dev.github.io/resume-builder/builder.html">
-
-  <!-- Favicon -->
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%236C63FF'/><text x='50' y='68' font-size='55' font-family='Arial' font-weight='bold' fill='white' text-anchor='middle'>R</text></svg>">
+
+  <!-- apply the saved / system theme before first paint (no flash) -->
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('theme');
+        if (t !== 'dark' && t !== 'light') t = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        document.documentElement.setAttribute('data-theme', t);
+      } catch (e) { document.documentElement.setAttribute('data-theme', 'light'); }
+    })();
+  </script>
+
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
-  <link rel="stylesheet" href="css/style.css">
-  <link rel="stylesheet" href="css/templates.css">
-  <link rel="stylesheet" href="css/responsive.css">
-  <link rel="stylesheet" href="css/tutorial.css">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Poppins:wght@400;500;600;700;800&family=Lora:wght@400;500;600;700&family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" integrity="sha384-t1nt8BQoYMLFN5p42tRAtuAAFQaCQODekUVeKKZrEnEyp4H2R0RHFz0KWpmj7i8g" crossorigin="anonymous" referrerpolicy="no-referrer">
+  <link rel="stylesheet" href="css/style.css?v=3.0.0">
+  <link rel="stylesheet" href="css/templates.css?v=3.0.0">
+  <link rel="stylesheet" href="css/responsive.css?v=3.0.0">
+  <link rel="stylesheet" href="css/tutorial.css?v=3.0.0">
+  <style id="rf-page-size"></style>
 
-  <!-- Google Analytics -->
+  <!-- Google Analytics (page views only; resume content is never sent) -->
   <script async src="https://www.googletagmanager.com/gtag/js?id=G-7PTNR1N5GQ"></script>
   <script>
     window.dataLayer = window.dataLayer || [];
@@ -30,196 +42,241 @@
   </script>
 </head>
 <body>
-  <!-- Header -->
-  <header class="header">
-    <div class="container header-inner">
-      <a href="./" class="logo" style="text-decoration:none;">
-        <i class="fas fa-file-alt"></i>
-        <span>ResumeForge</span>
+  <a class="skip-link" href="#panel-body">Skip to the editor</a>
+
+  <div class="app" id="app">
+    <!-- ================= Header ================= -->
+    <header class="app-header">
+      <a href="./" class="logo" aria-label="ResumeForge home">
+        <i class="fas fa-file-lines" aria-hidden="true"></i><span>ResumeForge</span>
       </a>
-      <nav class="nav-actions">
-        <div class="import-dropdown" id="import-dropdown">
-          <button class="btn btn-ghost" id="btn-import-main" title="Import Resume">
-            <i class="fas fa-upload"></i> <span class="nav-text">Import</span> <i class="fas fa-caret-down" style="margin-left:2px;font-size:0.7rem;"></i>
+      <span class="save-state" id="save-state" role="status" aria-live="polite"></span>
+      <div class="spacer"></div>
+      <nav class="header-actions" aria-label="Resume actions">
+        <button type="button" class="btn btn-ghost" id="btn-new" title="Start a new, empty resume">
+          <i class="fas fa-file-circle-plus" aria-hidden="true"></i><span class="nav-text">New</span>
+        </button>
+
+        <div class="menu-wrap" id="import-dropdown">
+          <button type="button" class="btn btn-ghost" id="btn-import-main" aria-haspopup="true" aria-expanded="false" aria-controls="import-menu">
+            <i class="fas fa-upload" aria-hidden="true"></i><span class="nav-text">Import</span><i class="fas fa-chevron-down caret" aria-hidden="true"></i>
           </button>
-          <div class="download-menu" id="import-menu">
-            <button class="download-option" id="btn-import-json">
-              <i class="fas fa-file-code"></i>
-              <div>
-                <span class="download-option-title">From JSON File</span>
-                <span class="download-option-desc">Any resume JSON (native, JSON Resume, custom)</span>
-              </div>
+          <div class="menu" id="import-menu" role="menu">
+            <button type="button" class="menu-item" role="menuitem" id="btn-import-json">
+              <i class="fas fa-file-code" aria-hidden="true"></i>
+              <span><b>JSON file</b><small>ResumeForge, JSON Resume or similar</small></span>
             </button>
-            <button class="download-option" id="btn-import-pdf">
-              <i class="fas fa-file-pdf"></i>
-              <div>
-                <span class="download-option-title">From PDF Resume</span>
-                <span class="download-option-desc">Extract data from existing PDF</span>
-              </div>
+            <button type="button" class="menu-item" role="menuitem" id="btn-import-pdf">
+              <i class="fas fa-file-pdf" aria-hidden="true"></i>
+              <span><b>PDF resume</b><small>Reads text-based PDFs, best effort</small></span>
+            </button>
+            <button type="button" class="menu-item" role="menuitem" id="btn-load-sample">
+              <i class="fas fa-wand-magic-sparkles" aria-hidden="true"></i>
+              <span><b>Try a sample</b><small>Fill in a made-up resume to explore</small></span>
             </button>
           </div>
         </div>
-        <button class="btn btn-ghost" id="btn-export-json" title="Export JSON">
-          <i class="fas fa-download"></i> <span class="nav-text">Export</span>
-        </button>
-        <button class="btn btn-ghost" id="btn-dark-mode" title="Toggle Dark Mode">
-          <i class="fas fa-moon"></i>
-        </button>
-        <div class="download-dropdown" id="download-dropdown">
-          <button class="btn btn-primary" id="btn-download-main">
-            <i class="fas fa-download"></i> Download <i class="fas fa-caret-down" style="margin-left:2px;font-size:0.7rem;"></i>
+
+        <div class="menu-wrap" id="export-dropdown">
+          <button type="button" class="btn btn-ghost" id="btn-export-main" aria-haspopup="true" aria-expanded="false" aria-controls="export-menu">
+            <i class="fas fa-box-archive" aria-hidden="true"></i><span class="nav-text">Save</span><i class="fas fa-chevron-down caret" aria-hidden="true"></i>
           </button>
-          <div class="download-menu" id="download-menu">
-            <button class="download-option" id="btn-download-pdf">
-              <i class="fas fa-file-pdf"></i>
-              <div>
-                <span class="download-option-title">PDF Document</span>
-                <span class="download-option-desc">Print-ready, best for applications</span>
-              </div>
+          <div class="menu" id="export-menu" role="menu">
+            <button type="button" class="menu-item" role="menuitem" id="btn-export-json">
+              <i class="fas fa-file-code" aria-hidden="true"></i>
+              <span><b>Backup (JSON)</b><small>Re-import later or on another device</small></span>
             </button>
-            <button class="download-option" id="btn-download-docx">
-              <i class="fas fa-file-word"></i>
-              <div>
-                <span class="download-option-title">Word Document (.docx)</span>
-                <span class="download-option-desc">Editable, easy to modify later</span>
-              </div>
+            <button type="button" class="menu-item" role="menuitem" id="btn-export-txt">
+              <i class="fas fa-file-lines" aria-hidden="true"></i>
+              <span><b>Plain text (.txt)</b><small>For application forms and ATS fields</small></span>
+            </button>
+            <button type="button" class="menu-item" role="menuitem" id="btn-copy-text">
+              <i class="fas fa-copy" aria-hidden="true"></i>
+              <span><b>Copy as text</b><small>Copies the resume to your clipboard</small></span>
+            </button>
+          </div>
+        </div>
+
+        <button type="button" class="btn btn-ghost btn-icon" id="btn-tutorial-h" aria-label="Take a guided tour" title="Take a guided tour">
+          <i class="fas fa-circle-question" aria-hidden="true"></i>
+        </button>
+        <button type="button" class="btn btn-ghost btn-icon" id="btn-dark-mode" aria-label="Switch to dark mode" title="Dark / light mode">
+          <i class="fas fa-moon" aria-hidden="true"></i>
+        </button>
+
+        <div class="menu-wrap" id="download-dropdown">
+          <button type="button" class="btn btn-primary" id="btn-download-main" aria-haspopup="true" aria-expanded="false" aria-controls="download-menu">
+            <i class="fas fa-download" aria-hidden="true"></i><span>Download</span><i class="fas fa-chevron-down caret" aria-hidden="true"></i>
+          </button>
+          <div class="menu" id="download-menu" role="menu">
+            <button type="button" class="menu-item" role="menuitem" id="btn-download-pdf">
+              <i class="fas fa-file-pdf pdf" aria-hidden="true"></i>
+              <span><b>PDF document</b><small>Text stays selectable, best for applications</small></span>
+            </button>
+            <button type="button" class="menu-item" role="menuitem" id="btn-download-docx">
+              <i class="fas fa-file-word word" aria-hidden="true"></i>
+              <span><b>Word document (.docx)</b><small>Editable in Word or Google Docs</small></span>
             </button>
           </div>
         </div>
       </nav>
-    </div>
-  </header>
+    </header>
 
-  <!-- Resume Strength Bar -->
-  <div class="strength-bar-container">
-    <div class="container">
-      <div class="strength-bar-inner">
-        <div class="strength-info">
-          <span class="strength-label">Resume Strength</span>
-          <span class="strength-score" id="strength-score">0%</span>
+    <!-- ================= Workspace ================= -->
+    <main class="app-main">
+      <!-- ---------- Editor ---------- -->
+      <section class="panel-left" id="panel-left" aria-label="Resume editor">
+        <div class="panel-tabs" role="tablist" aria-label="Editor tools" id="main-tabs">
+          <button type="button" role="tab" class="ptab active" id="tab-content" data-tab="content" aria-selected="true" aria-controls="pane-content"><i class="fas fa-pen-to-square" aria-hidden="true"></i><span>Content</span></button>
+          <button type="button" role="tab" class="ptab" id="tab-design" data-tab="design" aria-selected="false" aria-controls="pane-design" tabindex="-1"><i class="fas fa-palette" aria-hidden="true"></i><span>Design</span></button>
+          <button type="button" role="tab" class="ptab" id="tab-check" data-tab="check" aria-selected="false" aria-controls="pane-check" tabindex="-1"><i class="fas fa-circle-check" aria-hidden="true"></i><span>Check</span><b class="tab-badge" id="check-badge" aria-label="Resume score">0</b></button>
+          <button type="button" role="tab" class="ptab" id="tab-match" data-tab="match" aria-selected="false" aria-controls="pane-match" tabindex="-1"><i class="fas fa-bullseye" aria-hidden="true"></i><span>Job match</span></button>
         </div>
-        <div class="strength-track">
-          <div class="strength-fill" id="strength-fill" style="width:0%"></div>
+
+        <div class="panel-body" id="panel-body" tabindex="-1">
+          <!-- ===== Content ===== -->
+          <div class="tab-pane active" id="pane-content" role="tabpanel" aria-labelledby="tab-content">
+            <div class="welcome" id="welcome" hidden>
+              <button type="button" class="welcome-x" id="welcome-dismiss" aria-label="Dismiss welcome message"><i class="fas fa-xmark" aria-hidden="true"></i></button>
+              <h2>Welcome to ResumeForge 3</h2>
+              <p>Everything stays in your browser. Start typing on the right side of this page, or pick a shortcut:</p>
+              <div class="welcome-actions">
+                <button type="button" class="btn btn-primary btn-sm" id="welcome-sample"><i class="fas fa-wand-magic-sparkles" aria-hidden="true"></i> Try a sample</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="welcome-import"><i class="fas fa-upload" aria-hidden="true"></i> Import a resume</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="welcome-tour"><i class="fas fa-circle-play" aria-hidden="true"></i> Take the tour</button>
+              </div>
+            </div>
+            <div class="notice" id="storage-notice" hidden role="alert">
+              <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+              <span>Your browser is blocking storage, so changes will not be remembered after you close this tab. Use <b>Save &rarr; Backup (JSON)</b> to keep your work.</span>
+            </div>
+
+            <div class="chips" id="step-chips" role="tablist" aria-label="Resume sections"></div>
+
+            <div class="form-step active" data-step="0" role="tabpanel" aria-labelledby="chip-0">
+              <h2 class="form-title"><i class="fas fa-user" aria-hidden="true"></i> Personal information</h2>
+              <div class="form-grid">
+                <div class="form-group"><label for="fullName">Full name</label><input type="text" id="fullName" placeholder="Maya Rao" data-field="fullName" autocomplete="name"></div>
+                <div class="form-group"><label for="jobTitle">Job title</label><input type="text" id="jobTitle" placeholder="Senior Full-Stack Developer" data-field="jobTitle" autocomplete="organization-title"></div>
+                <div class="form-group"><label for="email">Email</label><input type="email" id="email" placeholder="maya@example.com" data-field="email" autocomplete="email" inputmode="email"><span class="field-msg" id="email-msg" aria-live="polite"></span></div>
+                <div class="form-group"><label for="phone">Phone</label><input type="tel" id="phone" placeholder="+91 98765 43210" data-field="phone" autocomplete="tel"></div>
+                <div class="form-group"><label for="location">Location</label><input type="text" id="location" placeholder="Bengaluru, India" data-field="location" autocomplete="address-level2"></div>
+                <div class="form-group"><label for="linkedin">LinkedIn</label><input type="text" id="linkedin" placeholder="linkedin.com/in/mayarao" data-field="linkedin" autocomplete="url" inputmode="url"></div>
+                <div class="form-group full-width"><label for="portfolio">Portfolio / website</label><input type="text" id="portfolio" placeholder="mayarao.dev" data-field="portfolio" autocomplete="url" inputmode="url"></div>
+                <div class="form-group full-width">
+                  <label for="summary">Professional summary</label>
+                  <textarea id="summary" rows="5" placeholder="Two to four sentences: who you are, what you do best, and what you want next." data-field="summary"></textarea>
+                  <div class="field-row">
+                    <button type="button" class="btn btn-suggest" id="btn-suggest-summary"><i class="fas fa-lightbulb" aria-hidden="true"></i> Ideas</button>
+                    <span class="counter" id="summary-count" aria-live="polite"></span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="form-step" data-step="1" role="tabpanel" aria-labelledby="chip-1"><h2 class="form-title"><i class="fas fa-graduation-cap" aria-hidden="true"></i> Education</h2><div id="education-entries" class="entries-container"></div><button type="button" class="btn btn-add" id="add-education"><i class="fas fa-plus" aria-hidden="true"></i> Add education</button></div>
+            <div class="form-step" data-step="2" role="tabpanel" aria-labelledby="chip-2"><h2 class="form-title"><i class="fas fa-briefcase" aria-hidden="true"></i> Work experience</h2><p class="form-hint">Newest first. One line per achievement works best, and numbers make them stronger.</p><div id="experience-entries" class="entries-container"></div><button type="button" class="btn btn-add" id="add-experience"><i class="fas fa-plus" aria-hidden="true"></i> Add experience</button></div>
+            <div class="form-step" data-step="3" role="tabpanel" aria-labelledby="chip-3">
+              <h2 class="form-title"><i class="fas fa-cogs" aria-hidden="true"></i> Skills</h2>
+              <div class="quick-add">
+                <label for="skill-quick">Add skills (separate several with commas)</label>
+                <div class="quick-add-row">
+                  <input type="text" id="skill-quick" placeholder="Python, SQL, Project management">
+                  <button type="button" class="btn btn-primary" id="btn-add-skills">Add</button>
+                  <button type="button" class="btn btn-suggest" id="btn-suggest-skills"><i class="fas fa-lightbulb" aria-hidden="true"></i> Ideas</button>
+                </div>
+              </div>
+              <div id="skills-entries" class="rows-container"></div>
+            </div>
+            <div class="form-step" data-step="4" role="tabpanel" aria-labelledby="chip-4"><h2 class="form-title"><i class="fas fa-diagram-project" aria-hidden="true"></i> Projects</h2><div id="projects-entries" class="entries-container"></div><button type="button" class="btn btn-add" id="add-project"><i class="fas fa-plus" aria-hidden="true"></i> Add project</button></div>
+            <div class="form-step" data-step="5" role="tabpanel" aria-labelledby="chip-5"><h2 class="form-title"><i class="fas fa-certificate" aria-hidden="true"></i> Certifications</h2><div id="certifications-entries" class="entries-container"></div><button type="button" class="btn btn-add" id="add-certification"><i class="fas fa-plus" aria-hidden="true"></i> Add certification</button></div>
+            <div class="form-step" data-step="6" role="tabpanel" aria-labelledby="chip-6"><h2 class="form-title"><i class="fas fa-language" aria-hidden="true"></i> Languages</h2><p class="form-hint">Languages you speak or write professionally.</p><div id="languages-entries" class="rows-container"></div><button type="button" class="btn btn-add" id="add-language"><i class="fas fa-plus" aria-hidden="true"></i> Add language</button></div>
+            <div class="form-step" data-step="7" role="tabpanel" aria-labelledby="chip-7"><h2 class="form-title"><i class="fas fa-trophy" aria-hidden="true"></i> Awards &amp; honors</h2><p class="form-hint">Recognition, scholarships and achievements.</p><div id="awards-entries" class="entries-container"></div><button type="button" class="btn btn-add" id="add-award"><i class="fas fa-plus" aria-hidden="true"></i> Add award</button></div>
+            <div class="form-step" data-step="8" role="tabpanel" aria-labelledby="chip-8"><h2 class="form-title"><i class="fas fa-hands-helping" aria-hidden="true"></i> Volunteer experience</h2><p class="form-hint">Community service, non-profit work or pro-bono contributions.</p><div id="volunteer-entries" class="entries-container"></div><button type="button" class="btn btn-add" id="add-volunteer"><i class="fas fa-plus" aria-hidden="true"></i> Add volunteer work</button></div>
+            <div class="form-step" data-step="9" role="tabpanel" aria-labelledby="chip-9"><h2 class="form-title"><i class="fas fa-book" aria-hidden="true"></i> Publications</h2><p class="form-hint">Papers, articles, blogs or research you have published.</p><div id="publications-entries" class="entries-container"></div><button type="button" class="btn btn-add" id="add-publication"><i class="fas fa-plus" aria-hidden="true"></i> Add publication</button></div>
+            <div class="form-step" data-step="10" role="tabpanel" aria-labelledby="chip-10"><h2 class="form-title"><i class="fas fa-star" aria-hidden="true"></i> Custom sections</h2><p class="form-hint">Anything else: interests, references, hobbies, availability.</p><div id="custom-entries" class="entries-container"></div><button type="button" class="btn btn-add" id="add-custom"><i class="fas fa-plus" aria-hidden="true"></i> Add custom section</button></div>
+          </div>
+
+          <!-- ===== Design / Check / Match (filled by js/panels.js) ===== -->
+          <div class="tab-pane" id="pane-design" role="tabpanel" aria-labelledby="tab-design" hidden></div>
+          <div class="tab-pane" id="pane-check" role="tabpanel" aria-labelledby="tab-check" hidden></div>
+          <div class="tab-pane" id="pane-match" role="tabpanel" aria-labelledby="tab-match" hidden></div>
         </div>
-        <div class="strength-tip" id="strength-tip">Start filling your resume to improve your score!</div>
-      </div>
+
+        <div class="panel-foot" id="form-nav">
+          <button type="button" class="btn btn-secondary" id="btn-prev" disabled><i class="fas fa-arrow-left" aria-hidden="true"></i> Previous</button>
+          <button type="button" class="btn btn-primary" id="btn-next">Next <i class="fas fa-arrow-right" aria-hidden="true"></i></button>
+        </div>
+      </section>
+
+      <!-- ---------- Preview ---------- -->
+      <section class="panel-right" id="preview-panel" aria-label="Resume preview">
+        <div class="pv-toolbar">
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-templates" aria-haspopup="dialog" aria-label="Template: Modern. Change template">
+            <i class="fas fa-table-cells-large" aria-hidden="true"></i> <span id="tpl-name" class="tb-text">Modern</span> <i class="fas fa-chevron-down caret" aria-hidden="true"></i>
+          </button>
+          <span class="pill pill-info" id="sample-badge" hidden>Sample preview</span>
+          <div class="spacer"></div>
+          <span class="pill" id="page-count" role="status" aria-live="polite">1 page</span>
+          <div class="zoom" role="group" aria-label="Zoom">
+            <button type="button" class="btn btn-ghost btn-icon btn-sm" id="zoom-out" aria-label="Zoom out"><i class="fas fa-minus" aria-hidden="true"></i></button>
+            <button type="button" class="zoom-label" id="zoom-fit" title="Fit to width" aria-label="Fit to width"><span id="zoom-label">100%</span></button>
+            <button type="button" class="btn btn-ghost btn-icon btn-sm" id="zoom-in" aria-label="Zoom in"><i class="fas fa-plus" aria-hidden="true"></i></button>
+          </div>
+          <button type="button" class="btn btn-ghost btn-icon btn-sm" id="btn-fullscreen-preview" aria-label="Full screen preview" title="Full screen preview"><i class="fas fa-expand" aria-hidden="true"></i></button>
+          <button type="button" class="btn btn-danger-solid btn-sm" id="btn-close-preview" aria-label="Close preview"><i class="fas fa-xmark" aria-hidden="true"></i> <span class="tb-text">Close</span></button>
+        </div>
+        <div class="pv-scroll" id="pv-scroll">
+          <div class="pv-sizer" id="pv-sizer">
+            <div class="pv-pages" id="resume-preview" role="document" aria-label="Resume pages"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <button type="button" class="fab" id="btn-preview-toggle"><i class="fas fa-eye" aria-hidden="true"></i> Preview</button>
+  <button type="button" class="tutorial-help-btn" id="btn-tutorial" aria-label="Take a guided tour"><i class="fas fa-question" aria-hidden="true"></i><span class="help-tooltip">Take a guided tour</span></button>
+  <input type="file" id="file-import" accept=".json,application/json,.pdf,application/pdf" hidden>
+  <div id="print-root" aria-hidden="true"></div>
+
+  <!-- ================= Dialogs ================= -->
+  <div class="modal-overlay" id="templates-modal">
+    <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="templates-title">
+      <div class="modal-header"><h3 id="templates-title"><i class="fas fa-table-cells-large" aria-hidden="true"></i> Choose a template</h3><button type="button" class="modal-close" id="close-templates" aria-label="Close"><i class="fas fa-xmark" aria-hidden="true"></i></button></div>
+      <div class="modal-body"><p class="modal-sub">Every template shows your own details. Your content is never lost when you switch.</p><div class="tpl-grid" id="tpl-grid"></div></div>
     </div>
   </div>
 
-  <!-- Main Layout -->
-  <main class="main-layout">
-    <!-- Form Panel -->
-    <section class="form-panel" id="form-panel">
-      <div class="step-progress">
-        <div class="step-track" id="step-track">
-          <div class="step active" data-step="0"><span class="step-num"><span>1</span></span><span class="step-label">Personal</span></div>
-          <div class="step" data-step="1"><span class="step-num"><span>2</span></span><span class="step-label">Education</span></div>
-          <div class="step" data-step="2"><span class="step-num"><span>3</span></span><span class="step-label">Experience</span></div>
-          <div class="step" data-step="3"><span class="step-num"><span>4</span></span><span class="step-label">Skills</span></div>
-          <div class="step" data-step="4"><span class="step-num"><span>5</span></span><span class="step-label">Projects</span></div>
-          <div class="step" data-step="5"><span class="step-num"><span>6</span></span><span class="step-label">Certs</span></div>
-          <div class="step" data-step="6"><span class="step-num"><span>7</span></span><span class="step-label">Languages</span></div>
-          <div class="step" data-step="7"><span class="step-num"><span>8</span></span><span class="step-label">Awards</span></div>
-          <div class="step" data-step="8"><span class="step-num"><span>9</span></span><span class="step-label">Volunteer</span></div>
-          <div class="step" data-step="9"><span class="step-num"><span>10</span></span><span class="step-label">Publications</span></div>
-          <div class="step" data-step="10"><span class="step-num"><span>11</span></span><span class="step-label">Custom</span></div>
-        </div>
-      </div>
-
-      <div class="form-step active" data-step="0">
-        <h2 class="form-title"><i class="fas fa-user"></i> Personal Information</h2>
-        <div class="form-grid">
-          <div class="form-group"><label for="fullName">Full Name *</label><input type="text" id="fullName" placeholder="John Doe" data-field="fullName"></div>
-          <div class="form-group"><label for="jobTitle">Job Title</label><input type="text" id="jobTitle" placeholder="Frontend Developer" data-field="jobTitle"></div>
-          <div class="form-group"><label for="email">Email *</label><input type="email" id="email" placeholder="john@example.com" data-field="email"></div>
-          <div class="form-group"><label for="phone">Phone</label><input type="tel" id="phone" placeholder="+91 98765 43210" data-field="phone"></div>
-          <div class="form-group"><label for="location">Location</label><input type="text" id="location" placeholder="Mumbai, India" data-field="location"></div>
-          <div class="form-group"><label for="linkedin">LinkedIn</label><input type="url" id="linkedin" placeholder="https://linkedin.com/in/johndoe" data-field="linkedin"></div>
-          <div class="form-group"><label for="portfolio">Portfolio / Website</label><input type="url" id="portfolio" placeholder="https://johndoe.dev" data-field="portfolio"></div>
-          <div class="form-group full-width">
-            <label for="summary">Professional Summary</label>
-            <textarea id="summary" rows="4" placeholder="Brief summary of your professional background..." data-field="summary"></textarea>
-            <button class="btn btn-suggest" id="btn-suggest-summary"><i class="fas fa-lightbulb"></i> Get Suggestions</button>
-          </div>
-        </div>
-      </div>
-      <div class="form-step" data-step="1"><h2 class="form-title"><i class="fas fa-graduation-cap"></i> Education</h2><div id="education-entries" class="entries-container"></div><button class="btn btn-add" id="add-education"><i class="fas fa-plus"></i> Add Education</button></div>
-      <div class="form-step" data-step="2"><h2 class="form-title"><i class="fas fa-briefcase"></i> Work Experience</h2><div id="experience-entries" class="entries-container"></div><button class="btn btn-add" id="add-experience"><i class="fas fa-plus"></i> Add Experience</button></div>
-      <div class="form-step" data-step="3"><h2 class="form-title"><i class="fas fa-cogs"></i> Skills</h2><div id="skills-entries" class="entries-container"></div><button class="btn btn-add" id="add-skill"><i class="fas fa-plus"></i> Add Skill</button></div>
-      <div class="form-step" data-step="4"><h2 class="form-title"><i class="fas fa-project-diagram"></i> Projects</h2><div id="projects-entries" class="entries-container"></div><button class="btn btn-add" id="add-project"><i class="fas fa-plus"></i> Add Project</button></div>
-      <div class="form-step" data-step="5"><h2 class="form-title"><i class="fas fa-certificate"></i> Certifications</h2><div id="certifications-entries" class="entries-container"></div><button class="btn btn-add" id="add-certification"><i class="fas fa-plus"></i> Add Certification</button></div>
-      <div class="form-step" data-step="6"><h2 class="form-title"><i class="fas fa-language"></i> Languages</h2><p class="form-hint">Languages you speak or write professionally.</p><div id="languages-entries" class="entries-container"></div><button class="btn btn-add" id="add-language"><i class="fas fa-plus"></i> Add Language</button></div>
-      <div class="form-step" data-step="7"><h2 class="form-title"><i class="fas fa-trophy"></i> Awards & Honors</h2><p class="form-hint">Recognition, scholarships, and achievements.</p><div id="awards-entries" class="entries-container"></div><button class="btn btn-add" id="add-award"><i class="fas fa-plus"></i> Add Award</button></div>
-      <div class="form-step" data-step="8"><h2 class="form-title"><i class="fas fa-hands-helping"></i> Volunteer Experience</h2><p class="form-hint">Community service, non-profit work, or pro-bono contributions.</p><div id="volunteer-entries" class="entries-container"></div><button class="btn btn-add" id="add-volunteer"><i class="fas fa-plus"></i> Add Volunteer Work</button></div>
-      <div class="form-step" data-step="9"><h2 class="form-title"><i class="fas fa-book"></i> Publications</h2><p class="form-hint">Papers, articles, blogs, or research you've published.</p><div id="publications-entries" class="entries-container"></div><button class="btn btn-add" id="add-publication"><i class="fas fa-plus"></i> Add Publication</button></div>
-      <div class="form-step" data-step="10"><h2 class="form-title"><i class="fas fa-star"></i> Custom Sections</h2><p class="form-hint">Add any additional sections that don't fit above — hobbies, references, interests, anything.</p><div id="custom-entries" class="entries-container"></div><button class="btn btn-add" id="add-custom"><i class="fas fa-plus"></i> Add Custom Section</button></div>
-
-      <div class="form-nav" id="form-nav">
-        <button class="btn btn-secondary" id="btn-prev" disabled><i class="fas fa-arrow-left"></i> Previous</button>
-        <button class="btn btn-primary" id="btn-next">Next <i class="fas fa-arrow-right"></i></button>
-      </div>
-    </section>
-
-    <!-- Preview Panel -->
-    <section class="preview-panel" id="preview-panel">
-      <div class="preview-header">
-        <h3>Live Preview</h3>
-        <div style="display:flex;align-items:center;gap:8px;">
-          <button class="template-btn" id="btn-fullscreen-preview" title="Full Screen Preview"><i class="fas fa-expand"></i></button>
-          <button class="preview-close-btn" id="btn-close-preview" style="display:none;"><i class="fas fa-times"></i> Close</button>
-        </div>
-      </div>
-      <div class="preview-scroll">
-        <div class="resume-page" id="resume-preview"></div>
-      </div>
-      <div class="template-picker">
-        <div class="template-card active" data-template="modern"><div class="template-card-icon"><i class="fas fa-th-large"></i></div><div class="template-card-preview"><img src="image/Template-1.png" alt="Modern" loading="lazy"><span class="template-card-check"><i class="fas fa-check"></i></span></div><span class="template-card-name">Modern</span></div>
-        <div class="template-card" data-template="creative"><div class="template-card-icon"><i class="fas fa-palette"></i></div><div class="template-card-preview"><img src="image/Template-2.png" alt="Creative" loading="lazy"><span class="template-card-check"><i class="fas fa-check"></i></span></div><span class="template-card-name">Creative</span></div>
-        <div class="template-card" data-template="corporate"><div class="template-card-icon"><i class="fas fa-building"></i></div><div class="template-card-preview"><img src="image/Template-3.png" alt="Corporate" loading="lazy"><span class="template-card-check"><i class="fas fa-check"></i></span></div><span class="template-card-name">Corporate</span></div>
-        <div class="template-card locked" data-template="premium"><div class="template-card-icon"><i class="fas fa-lock"></i></div><div class="template-card-preview"><div class="template-card-locked-overlay"><i class="fas fa-lock"></i></div><img src="image/Template-1.png" alt="Premium" loading="lazy" style="filter:blur(2px) grayscale(0.5);"></div><span class="template-card-name">Premium</span></div>
-      </div>
-    </section>
-  </main>
-
-  <button class="btn btn-preview-toggle" id="btn-preview-toggle"><i class="fas fa-eye"></i> Preview</button>
-
-  <button class="tutorial-help-btn" id="btn-tutorial" title="Take a tour"><i class="fas fa-question"></i><span class="help-tooltip">Take a guided tour</span></button>
-  <input type="file" id="file-import" accept=".json,application/json,.pdf,application/pdf" style="display:none">
-
   <div class="modal-overlay" id="suggestions-modal">
-    <div class="modal modal-suggestions">
-      <div class="modal-header"><h3><i class="fas fa-lightbulb"></i> Smart Suggestions</h3><button class="modal-close" id="close-suggestions"><i class="fas fa-times"></i></button></div>
+    <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="suggestions-title">
+      <div class="modal-header"><h3><i class="fas fa-lightbulb" aria-hidden="true"></i> <span id="suggestions-title">Ideas</span></h3><button type="button" class="modal-close" id="close-suggestions" aria-label="Close"><i class="fas fa-xmark" aria-hidden="true"></i></button></div>
       <div class="modal-body" id="suggestions-list"></div>
     </div>
   </div>
 
-  <!-- Import Report Modal -->
   <div class="modal-overlay" id="import-modal">
-    <div class="modal modal-suggestions">
-      <div class="modal-header">
-        <h3><i class="fas fa-file-import"></i> Import Complete</h3>
-        <button class="modal-close" id="close-import"><i class="fas fa-times"></i></button>
-      </div>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="import-title">
+      <div class="modal-header"><h3 id="import-title"><i class="fas fa-file-import" aria-hidden="true"></i> Review import</h3><button type="button" class="modal-close" id="close-import" aria-label="Close"><i class="fas fa-xmark" aria-hidden="true"></i></button></div>
       <div class="modal-body" id="import-report"></div>
-      <div class="modal-footer" style="padding:16px 20px;display:flex;gap:10px;justify-content:flex-end;">
-        <button class="btn btn-primary" id="btn-import-confirm">Looks Good</button>
-      </div>
+      <div class="modal-footer"><button type="button" class="btn btn-secondary" id="btn-import-cancel">Cancel</button><button type="button" class="btn btn-primary" id="btn-import-confirm">Replace my resume</button></div>
     </div>
   </div>
 
-  <script src="https://unpkg.com/docx@8.5.0/build/index.umd.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-  <script>
-    if (typeof pdfjsLib !== 'undefined') {
-      pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-    }
-  </script>
-  <script src="js/data.js"></script>
-  <script src="js/importer.js"></script>
-  <script src="js/suggestions.js"></script>
-  <script src="js/templates.js"></script>
-  <script src="js/tutorial.js"></script>
-  <script src="js/app.js"></script>
+  <div class="drop-overlay" id="drop-overlay" aria-hidden="true"><div><i class="fas fa-file-arrow-up" aria-hidden="true"></i><b>Drop your resume to import</b><span>JSON or PDF</span></div></div>
+
+  <script src="js/util.js?v=3.0.0"></script>
+  <script src="js/data.js?v=3.0.0"></script>
+  <script src="js/sample.js?v=3.0.0"></script>
+  <script src="js/model.js?v=3.0.0"></script>
+  <script src="js/importer.js?v=3.0.0"></script>
+  <script src="js/suggestions.js?v=3.0.0"></script>
+  <script src="js/templates.js?v=3.0.0"></script>
+  <script src="js/analyzer.js?v=3.0.0"></script>
+  <script src="js/export.js?v=3.0.0"></script>
+  <script src="js/tutorial.js?v=3.0.0"></script>
+  <script src="js/ui.js?v=3.0.0"></script>
+  <script src="js/panels.js?v=3.0.0"></script>
+  <script src="js/app.js?v=3.0.0"></script>
 </body>
 </html>

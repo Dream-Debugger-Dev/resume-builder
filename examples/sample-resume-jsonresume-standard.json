@@ -1,0 +1,121 @@
+{
+  "basics": {
+    "name": "Jane Doe",
+    "label": "Product Designer",
+    "email": "jane.doe@example.com",
+    "phone": "+91 99887 66554",
+    "url": "https://janedoe.design",
+    "summary": "Product designer with 5 years of experience crafting intuitive experiences for fintech and edtech products. Focused on accessibility, design systems, and measurable impact on user outcomes.",
+    "location": {
+      "city": "Bengaluru",
+      "region": "Karnataka",
+      "countryCode": "IN"
+    },
+    "profiles": [
+      {
+        "network": "LinkedIn",
+        "url": "https://linkedin.com/in/janedoe-design"
+      },
+      {
+        "network": "Dribbble",
+        "url": "https://dribbble.com/janedoe"
+      }
+    ]
+  },
+  "work": [
+    {
+      "name": "Acme Fintech",
+      "position": "Senior Product Designer",
+      "startDate": "2022-05",
+      "endDate": "",
+      "summary": "Leading design for the rewards and loyalty experience.",
+      "highlights": [
+        "Redesigned the redemption flow, improving conversion by 23%",
+        "Built and maintain the design system used across 6 product squads",
+        "Ran user research sessions with 40+ customers across 3 cities"
+      ]
+    },
+    {
+      "name": "Globex Edtech",
+      "position": "Product Designer",
+      "startDate": "2020-01",
+      "endDate": "2022-04",
+      "summary": "Designed learning experiences for the high-school category.",
+      "highlights": [
+        "Shipped the live-class UI now used by 2M+ daily active learners",
+        "Reduced support tickets by 35% through UX improvements to the doubt-solving flow"
+      ]
+    }
+  ],
+  "education": [
+    {
+      "institution": "Example Institute of Design",
+      "studyType": "B.Des",
+      "area": "Interaction Design",
+      "startDate": "2015",
+      "endDate": "2019",
+      "score": "8.7/10"
+    }
+  ],
+  "skills": [
+    { "name": "Figma", "level": "Expert" },
+    { "name": "Prototyping", "level": "Advanced" },
+    { "name": "User Research", "level": "Advanced" },
+    { "name": "Design Systems", "level": "Expert" },
+    { "name": "Motion Design", "level": "Intermediate" }
+  ],
+  "languages": [
+    { "language": "English", "fluency": "Professional" },
+    { "language": "Hindi", "fluency": "Native" },
+    { "language": "Spanish", "fluency": "Conversational" }
+  ],
+  "projects": [
+    {
+      "name": "Paperless — Invoice Scanning PWA",
+      "description": "Side project that uses OCR to digitize paper invoices for small businesses.",
+      "keywords": ["React", "Tesseract.js", "IndexedDB"],
+      "url": "https://paperless.example.design",
+      "highlights": [
+        "500+ active users",
+        "Featured in a popular design publication"
+      ]
+    }
+  ],
+  "certificates": [
+    {
+      "name": "UX Certification",
+      "issuer": "Professional UX Institute",
+      "date": "2023"
+    }
+  ],
+  "awards": [
+    {
+      "title": "Best Fintech Product Design",
+      "awarder": "Industry Design Awards",
+      "date": "2023",
+      "summary": "For the rewards experience redesign."
+    }
+  ],
+  "volunteer": [
+    {
+      "organization": "Designers Who Mentor",
+      "position": "Design Mentor",
+      "startDate": "2021-03",
+      "endDate": "",
+      "summary": "1:1 mentorship for early-career designers from underrepresented backgrounds.",
+      "highlights": [
+        "Completed 120+ mentoring sessions",
+        "Top 1% mentor by learner rating"
+      ]
+    }
+  ],
+  "publications": [
+    {
+      "name": "Designing for Trust in Fintech",
+      "publisher": "UX Design Publication",
+      "releaseDate": "2023-08",
+      "url": "https://example.com/articles/designing-for-trust",
+      "summary": "A practical framework for building user trust in financial products."
+    }
+  ]
+}

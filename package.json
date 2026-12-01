@@ -1,0 +1,13 @@
+{
+  "name": "resume-builder",
+  "version": "3.0.0",
+  "description": "ResumeForge: a free, private, in-browser resume builder.",
+  "private": true,
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/Dream-Debugger-Dev/resume-builder.git" },
+  "scripts": {
+    "test": "node tests/run.js",
+    "start": "npx serve ."
+  },
+  "engines": { "node": ">=18" }
+}
